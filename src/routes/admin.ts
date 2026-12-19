@@ -455,9 +455,9 @@ const AdminLayout = (title: string, content: string, session?: SessionData) => {
         extend: {
           colors: {
             blue: {
-              600: '${adminCssValue(config.color_primary, "#2563eb")}',
-              700: '${adminCssValue(config.color_primary, "#2563eb")}e6',
-              800: '${adminCssValue(config.color_secondary, "#1f2937")}',
+              600: '#1d4ed8',
+              700: '#1e40af',
+              800: '#1e3a8a',
             }
           }
         }
@@ -492,6 +492,38 @@ const AdminLayout = (title: string, content: string, session?: SessionData) => {
         .nav-items.mobile-open .nav-dropdown-menu a:hover { background: var(--brand-accent) !important; }
         .nav-items.mobile-open .nav-dropdown-menu .menu-divider { background: rgba(0,0,0,.1); }
       }
+
+      /* ── Rediseño: barra marino, subnavegación, tarjetas y botones ── */
+      :root { --admin-primary: ${adminCssValue(config.admin_color_primary, "#0f172a")}; --admin-primary-hover: #1e293b; --admin-green: #22c55e; }
+      body.bg-gray-100 { background: #f1f5f9; }
+      .admin-nav { background: #0f172a !important; color: #fff !important; box-shadow: none !important; }
+      .admin-nav a, .admin-nav button, .nav-dropdown-btn, .nav-direct-link { color: #cbd5e1 !important; }
+      .admin-nav a.font-bold { color: #fff !important; }
+      .admin-nav a:hover, .admin-nav button:hover, .nav-dropdown-btn:hover, .nav-dropdown.open .nav-dropdown-btn, .admin-nav .nav-direct-link:hover { background: rgba(255,255,255,.1) !important; color: #fff !important; }
+      .admin-nav .max-w-7xl { max-width: 92rem; }
+      .admin-nav a.font-bold, .nav-dropdown-btn, .nav-direct-link { white-space: nowrap; }
+      .nav-dropdown-btn, .nav-direct-link { font-size: 13px; font-weight: 600; padding: 10px 9px; border-radius: 8px; }
+      .nav-dropdown.is-active > .nav-dropdown-btn, .nav-direct-link.is-active { color: #fff !important; box-shadow: inset 0 -3px 0 var(--admin-green); border-radius: 8px 8px 0 0; }
+      .nav-dropdown-menu { border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 20px 40px -10px rgba(15,23,42,.35); padding: 8px; margin-top: 0; min-width: 220px; }
+      .nav-dropdown-menu a { color: #0f172a !important; border-radius: 8px; padding: 9px 12px; font-size: 13.5px; font-weight: 600; }
+      .nav-dropdown-menu a:hover { background: #f1f5f9 !important; color: #0f172a !important; }
+      .nav-dropdown-menu .menu-divider { margin: 6px 0; }
+      .admin-subnav { background: #fff; border-bottom: 1px solid #e2e8f0; }
+      .admin-subnav-in { max-width: 80rem; margin: 0 auto; padding: 0 1rem; display: flex; gap: 4px; overflow-x: auto; }
+      @media (min-width: 640px) { .admin-subnav-in { padding: 0 1.5rem; } }
+      @media (min-width: 1024px) { .admin-subnav-in { padding: 0 2rem; } }
+      .admin-subnav a { padding: 13px 14px; font-weight: 600; font-size: 14px; color: #566377; text-decoration: none; border-bottom: 3px solid transparent; white-space: nowrap; }
+      .admin-subnav a:hover { color: #0f172a; }
+      .admin-subnav a[aria-current] { color: #0f172a; border-color: var(--admin-green); }
+      .bg-white.shadow, .bg-white.shadow-sm, .bg-white.shadow-md, .bg-white.shadow-lg { box-shadow: 0 1px 2px rgba(15,23,42,.06) !important; border: 1px solid #e2e8f0; }
+      .bg-white.rounded-lg { border-radius: 12px; }
+      table th.uppercase { text-transform: none !important; letter-spacing: 0 !important; font-size: 13px !important; color: #566377 !important; }
+      .bg-blue-600 { background-color: var(--admin-primary) !important; }
+      .hover\\:bg-blue-700:hover { background-color: var(--admin-primary-hover) !important; }
+      .bg-green-600 { background-color: #15803d !important; }
+      .hover\\:bg-green-700:hover { background-color: #166534 !important; }
+      .config-tab.border-blue-600 { border-color: var(--admin-green) !important; color: #0f172a !important; }
+      .admin-nav :focus-visible, main :focus-visible { outline: 3px solid var(--admin-green); outline-offset: 2px; }
     </style>
     <nav class="admin-nav text-white shadow-md" style="position:relative">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -586,6 +618,41 @@ const AdminLayout = (title: string, content: string, session?: SessionData) => {
       if (toggle && items) toggle.addEventListener('click', function(){ items.classList.toggle('mobile-open'); });
     })();
     </script>
+    <script>
+    (function(){
+      var trim = function(value){ while (value.length > 1 && value.charAt(value.length - 1) === '/') value = value.slice(0, -1); return value; };
+      var path = trim(location.pathname);
+      var best = null, bestLen = -1, bestItem = null;
+      document.querySelectorAll('.admin-nav .nav-dropdown, .admin-nav .nav-direct-link').forEach(function(item){
+        var links = item.classList.contains('nav-direct-link') ? [item] : Array.prototype.slice.call(item.querySelectorAll('.nav-dropdown-menu a'));
+        links.forEach(function(a){
+          var href = trim((a.getAttribute('href') || '').split('?')[0]);
+          if (!href || a.target === '_blank') return;
+          if ((path === href || path.indexOf(href + '/') === 0) && href.length > bestLen) { best = a; bestLen = href.length; bestItem = item; }
+        });
+      });
+      if (!bestItem) return;
+      bestItem.classList.add('is-active');
+      if (!bestItem.classList.contains('nav-dropdown')) return;
+      var siblings = Array.prototype.slice.call(bestItem.querySelectorAll('.nav-dropdown-menu a')).filter(function(a){ return a.target !== '_blank' && a.getAttribute('href'); });
+      if (siblings.length < 2) return;
+      var bar = document.createElement('nav');
+      bar.className = 'admin-subnav';
+      bar.setAttribute('aria-label', 'Secciones');
+      var inner = document.createElement('div');
+      inner.className = 'admin-subnav-in';
+      siblings.forEach(function(a){
+        var link = document.createElement('a');
+        link.href = a.getAttribute('href');
+        link.textContent = (a.textContent || '').trim();
+        if (a === best) link.setAttribute('aria-current', 'page');
+        inner.appendChild(link);
+      });
+      bar.appendChild(inner);
+      var nav = document.querySelector('.admin-nav');
+      if (nav && nav.parentNode) nav.parentNode.insertBefore(bar, nav.nextSibling);
+    })();
+    </script>
     <main class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
         ${content}
     </main>
@@ -608,9 +675,17 @@ adminRoutes.get("/login", (c) => {
         <title>Login - Admin</title>
         <script src="https://cdn.tailwindcss.com"></script>
         <style>${buildAdminThemeCss(loginConfig)}</style>
+    <style>
+      body.login-body { background: #0c1117; background-image: linear-gradient(rgba(148,163,184,.09) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,.09) 1px, transparent 1px); background-size: 44px 44px; }
+      .login-card { border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 30px 60px -20px rgba(0,0,0,.6); }
+      .login-card button[type=submit] { background: #0f172a; min-height: 44px; font-weight: 700; border-radius: 10px; }
+      .login-card button[type=submit]:hover { background: #1e293b; }
+      .login-card input { border-radius: 10px; min-height: 44px; }
+      .login-card input:focus { outline: 3px solid #22c55e; outline-offset: 1px; border-color: #0f172a; }
+    </style>
     </head>
-    <body class="bg-gray-100 flex items-center justify-center min-h-screen">
-        <div class="bg-white p-8 rounded-lg shadow-md w-full max-w-md">
+    <body class="login-body flex items-center justify-center min-h-screen p-4">
+        <div class="login-card bg-white p-8 w-full max-w-md">
             ${loginLogo ? `<div class="flex justify-center mb-4"><img src="${escapeHtml(loginLogo)}" alt="Logo" class="h-16 w-auto object-contain"></div>` : ""}
             <h1 class="text-2xl font-bold mb-6 text-center">${escapeHtml(loginConfig.company_name || "Administración")}</h1>
             <form action="/admin/login" method="post" class="space-y-4">
@@ -5383,18 +5458,12 @@ adminRoutes.post("/production/:id/finish", requireRole(["superusuario", "admin",
 
 // ── Finance Module Routes ────────────────────────────────────────────────────
 
-const financeNav = (active: string) => `
-  <div class="flex flex-wrap gap-2 mb-6">
-    <a href="/admin/finanzas" class="px-4 py-2 text-sm font-bold rounded-md transition-all ${active === "dashboard" ? "bg-blue-600 text-white shadow-sm" : "text-gray-600 hover:bg-gray-200"}">Dashboard</a>
-    <a href="/admin/finanzas/ingresos" class="px-4 py-2 text-sm font-bold rounded-md transition-all ${active === "ingresos" ? "bg-green-600 text-white shadow-sm" : "text-gray-600 hover:bg-gray-200"}">Ingresos</a>
-    <a href="/admin/finanzas/gastos" class="px-4 py-2 text-sm font-bold rounded-md transition-all ${active === "gastos" ? "bg-red-500 text-white shadow-sm" : "text-gray-600 hover:bg-gray-200"}">Gastos</a>
-    <a href="/admin/finanzas/reportes" class="px-4 py-2 text-sm font-bold rounded-md transition-all ${active === "reportes" ? "bg-purple-600 text-white shadow-sm" : "text-gray-600 hover:bg-gray-200"}">Reportes</a>
-  </div>
-`;
+// La navegación entre secciones de finanzas vive ahora en la subnavegación del layout.
+const financeNav = (_active: string) => "";
 
 const kpiCard = (label: string, value: string, color: string, sub = "") => `
   <div class="bg-white rounded-lg shadow p-5 border-l-4 border-${color}">
-    <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">${label}</p>
+    <p class="text-sm font-semibold text-gray-500">${label}</p>
     <p class="text-2xl font-black mt-1" style="color: var(--heading-text)">${value}</p>
     ${sub ? `<p class="text-xs text-gray-500 mt-1">${sub}</p>` : ""}
   </div>
@@ -5425,7 +5494,7 @@ adminRoutes.get("/finanzas", requireRole(["superusuario", "admin"]), (c) => {
     return `
       <div class="flex flex-col items-center gap-1" style="min-width:48px">
         <div class="flex items-end gap-1" style="height:130px">
-          <div class="w-4 rounded-t" style="height:${revH}px;background:var(--brand-primary,#22c55e)" title="Ingresos: ${money(rev)}"></div>
+          <div class="w-4 rounded-t" style="height:${revH}px;background:#0f172a" title="Ingresos: ${money(rev)}"></div>
           <div class="w-4 rounded-t bg-red-400" style="height:${expH}px" title="Gastos: ${money(exp)}"></div>
         </div>
         <span class="text-[10px] text-gray-500 font-medium">${formatMonth(month)}</span>
@@ -5482,7 +5551,7 @@ adminRoutes.get("/finanzas", requireRole(["superusuario", "admin"]), (c) => {
       <div class="bg-white rounded-lg shadow p-5">
         <h3 class="font-bold text-sm text-gray-700 mb-4">Ingresos vs Gastos por Mes</h3>
         <div class="flex items-center gap-4 mb-3 text-xs">
-          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:var(--brand-primary,#22c55e)"></span> Ingresos</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:#0f172a"></span> Ingresos</span>
           <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-red-400"></span> Gastos</span>
         </div>
         ${sortedMonths.length > 0 ? `<div class="flex items-end gap-2 overflow-x-auto pb-2">${chartBars}</div>` : `<p class="text-sm text-gray-500">Sin datos aún. Registra ingresos y gastos para ver la gráfica.</p>`}
