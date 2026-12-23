@@ -131,3 +131,91 @@ La ruta `/catalogo` muestra el catálogo sin botones de admin ni impresión. Cad
 El carrito incluye envío estimado configurable desde admin. Por defecto usa `Estafeta`, `$150 MXN` y envío gratis desde `501` piezas. Al presionar **Cotizar por WhatsApp**, el sistema exige nombre y código postal, guarda la cotización en SQLite y luego abre WhatsApp con el detalle del pedido y folio interno.
 
 Las cotizaciones guardadas se consultan en `Admin > Cotizaciones` (`/admin/quotes`). Incluyen cliente, código postal, piezas, productos, subtotal, envío, total y mensaje enviado a WhatsApp.
+
+## Planificador de producción
+
+`Admin > Producción` abre el cronograma. Los pedidos con anticipo pagado aparecen en "Pedidos pagados por planear":
+
+1. **Planear**: eliges las impresoras que participan y, **por cada pieza del pedido** (cada producto tiene su propia placa y su propio tiempo), indicas cuántas piezas caben por placa en cada impresora; los minutos por placa se sugieren con los minutos por pieza del producto. Las **piezas de cada impresora las calcula el sistema**: va placa por placa y manda cada una a la impresora que la termine primero, contando lo que ya tiene pendiente. También eliges el filamento y los gramos, que se descuentan del inventario.
+2. **Cronograma por horas**: el sistema genera las tandas (una placa = una tanda) y calcula inicio y fin de cada una, por impresora, en orden de prioridad del pedido. Las tandas solo arrancan en el **horario de trabajo** (`Producción > Horario de trabajo`: por día, impresión nocturna sí/no y zona horaria).
+3. **Te pregunta, no adivina**: si una tanda debía empezar y la impresora no tiene nada en curso, pregunta si ya empezó (o pospone). Si una tanda pasó de su hora estimada, pregunta si ya terminó, cuántas piezas buenas salieron, si sigue imprimiendo o si falló.
+4. **Merma**: lo que no salió bien se reprograma solo (completa placas a medias, agrega tandas a la impresora con menos carga) y el filamento perdido se descuenta del inventario. Si salen piezas de más, se recortan tandas pendientes.
+
+5. **Cambios sobre la marcha**: aunque el pedido ya esté en curso puedes ocupar una impresora por ratos con otra cosa ("Ocupar impresora un rato": el cronograma rodea ese hueco y se libera con "Ya la desocupé") y editar cada tanda desde "Ver y editar tandas": piezas, minutos e impresora (las pendientes), piezas y minutos (la que ya imprime), devolver a pendiente una tanda marcada como iniciada por error, o quitar una pendiente. Las piezas que sobren o falten se reacomodan en las demás tandas del pedido.
+
+El cronograma guarda solo hechos (qué empezó, qué terminó, piezas buenas); las horas planeadas se recalculan en cada cambio con `src/lib/production-schedule.ts`. Los datos viven en `production_jobs`, `production_lines` (una por pieza del pedido), `production_assignments`, `production_batches` y `production_blocks` (ratos ocupados).
+
+## Métricas del sitio
+
+Panel en **Herramientas → Métricas del sitio** (`/admin/metricas`, solo superusuario y admin). Mide el sitio público sin cookies ni servicios externos:
+
+- **Visitas** a `/`, `/catalogo`, `/aviso-privacidad`, `/terminos` y `/imprimir` se cuentan en el servidor (`src/routes/analytics.ts`, middleware en `publicRoutes`).
+- **Eventos del navegador** llegan por `POST /api/e` (`wa_click`, `wa_open`, `add_to_cart`, `quote_modal`, `search`, `filter`, `feat_click`, `engage`). Cualquier otro nombre se descarta. El script está en `TRACKING_SCRIPT` y se inserta en inicio, catálogo y páginas legales.
+- **Cotización guardada** (`quote_saved`) se registra en el servidor dentro de `POST /api/quotes`.
+- Los botones de WhatsApp llevan `data-wa="ubicación"` (nav, hero, precios, proceso, ubicación, banner, pie); cualquier otro enlace a `wa.me` cuenta como `enlace`.
+
+Qué muestra: personas que abrieron WhatsApp, embudo (sitio → catálogo → carrito → datos → cotización guardada → WhatsApp), visitantes y contactos por día, origen (Google, Facebook, directo…) y UTM, botón de WhatsApp que más funciona, páginas con tiempo y scroll, productos agregados, búsquedas y filtros, dispositivos, horas pico, últimos contactos y comparación con el periodo anterior.
+
+Privacidad: no se guarda la IP. El visitante es `sha256(sal + día + IP + navegador)` recortado, así que cambia cada día (los visitantes se cuentan por día). Se ignoran robots, vistas previas de enlaces, sesiones de administrador y navegadores con «No rastrear» / GPC. Los datos se borran solos a los 400 días. Se puede pausar o borrar todo desde el mismo panel (`analytics_enabled` en `config`). El aviso de privacidad incluye una nota sobre estas estadísticas.
+
+Tabla: `analytics_events`. Para que una campaña aparezca, agrega `?utm_source=facebook&utm_campaign=nombre` al enlace.
+
+## Mis pedidos (cuenta del cliente)
+
+Cada cliente tiene su cuenta en `/mis-pedidos`. El acceso está en el menú de la portada, bajo los botones de la portada («Sigue su avance») y en el pie de página.
+
+- **Alta del cliente (admin):** en **Cotizaciones → Clientes** se crea el cliente (nombre, WhatsApp, código postal). También se puede crear desde una cotización con «Crear cliente con los datos de esta cotización», o asignarla a un cliente existente; la cotización manual trae un selector de cliente. Una cotización hecha desde el catálogo por un cliente con sesión iniciada queda en su cuenta sola.
+- **Enlace único de registro:** en la ficha del cliente, «Generar enlace de registro» da una dirección `/registro/<token>` que se muestra una sola vez, con botón de copiar y de enviar por WhatsApp. Sirve una vez, vale 14 días y se guarda solo cifrado (SHA-256). Con él, el cliente pone su correo y una contraseña (8 caracteres o más, guardada con `Bun.password`). Si olvida la contraseña, se genera otro enlace y con él crea una nueva; eso cierra sus sesiones abiertas.
+- **Sesión:** cookie firmada `pk_cliente` (30 días, HttpOnly, SameSite Lax) con el id del cliente y su versión de sesión. Cambiar la contraseña, usar un enlace nuevo o «Cerrar sus sesiones» en el admin invalida las cookies anteriores. Entrar tiene un tope de 10 intentos cada 15 minutos por IP y por correo, y el error no dice cuál dato falló.
+- **Qué ve el cliente:** *En curso* (pedidos en producción y los enviados hasta 7 días tras entregarse, con avance, recorrido, rastreo, historial, productos e importes; el pagado y el saldo salen solo si hay pagos registrados), *Cotizaciones* (en revisión o pendientes de pago), *Historial* (pedidos finalizados) y *Mi cuenta* (datos y cambio de contraseña). Solo ve lo asignado a su cuenta. Las páginas llevan `noindex` y `Cache-Control: private, no-store`.
+- **Avance real:** sale del planificador (`src/lib/order-progress.ts`). Pedido tomado vale 5 %, programado 10 a 15 % según se acerque la hora de inicio, fabricación 15 a 90 % según las piezas buenas, listo para enviar 92 % y enviado 100 %. El panel se refresca solo cada 30 segundos (`/mis-pedidos/panel`).
+- **Envío:** en el admin, dentro del pedido del cronograma (o en Finalizadas), se escribe la guía de Estafeta generada con Envíos Perros. Eso marca el pedido como enviado y el cliente ve la barra de rastreo de 5 puntos: guía generada, recolectado, en tránsito, en reparto y entregado.
+- **Rastreo (`src/lib/tracking.ts`):** el servidor consulta la herramienta pública de Estafeta (`cs.estafeta.com`) cada 15 minutos, como mucho una vez cada 10 minutos por guía, y deja de hacerlo 45 días después del envío o al entregarse. No es una API oficial: si Estafeta cambia su página, el panel avisa «No pudimos consultar Estafeta ahora» y muestra el último dato. El admin puede fijar el punto del trayecto a mano y ver qué respondió Estafeta (`shipments.last_raw`).
+- **Tablas:** `customers`, `quotes.customer_id`, `shipments` y `shipment_events`.
+
+## Servidor MCP (automatizar cotizaciones y cronogramas con Claude)
+
+`src/mcp/` es un servidor [MCP](https://modelcontextprotocol.io) por stdio con 44 herramientas. Un cliente (Claude Code, Claude Desktop…) puede cotizar, planear las impresoras y llevar el taller hablando en lenguaje natural. El archivo `.mcp.json` ya lo registra para Claude Code como `pixkey3d`; también se puede lanzar a mano con `bun run mcp`.
+
+**Importante:** trabaja directamente sobre la base SQLite (`data/catalog.sqlite`, o la que indique `CATALOG_DB_PATH`), sin pasar por el login del admin, y reutiliza la misma lógica que el panel (precios por volumen, envío, IVA y el motor del cronograma). Solo debe correr donde esté la base de datos real. En producción lo hace el propio contenedor por HTTP (ver *Despliegue en producción con Coolify*); en local, por stdio con `.mcp.json`.
+
+| Área | Herramientas |
+| --- | --- |
+| Cotizaciones | `list_products`, `get_shipping_and_tax_rules`, `create_quote` (con `dry_run`), `list_quotes`, `get_quote`, `set_quote_status`, `set_quote_invoice`, `set_item_print_values` |
+| Cronograma | `get_production_board`, `get_printer_schedule`, `plan_order`, `get_order_plan`, `move_order_priority`, `remove_order_plan`, `replan_production`, `set_work_hours` |
+| Taller | `start_batch`, `finish_batch`, `postpone_batch`, `extend_batch`, `update_batch`, `delete_batch`, `unstart_batch`, `block_printer`, `unblock_printer` |
+| Inventario | `list_printers`, `list_filaments`, `create_printer`, `create_filament` |
+| Clientes y dinero | `list_customers`, `create_customer`, `assign_quote_to_customer`, `register_payment`, `list_payments`, `get_financial_summary` |
+| Envíos | `get_shipment`, `save_shipment`, `set_shipment_stage` |
+| Catálogo y MakerWorld | `search_makerworld`, `search_and_import_makerworld`, `import_makerworld_product`, `import_makerworld_collection`, `list_categories`, `update_product` |
+
+Flujo típico: `create_quote` → `register_payment` con `set_status=produccion` al llegar el anticipo → `plan_order` (impresoras y piezas por placa) → `start_batch` / `finish_batch` conforme se imprime. Las horas se escriben como `2026-12-23 09:00` (hora del taller), ISO con zona o `now`. Pruebas: `tests/mcp.test.ts`, `tests/mcp-makerworld.test.ts`.
+
+**MakerWorld:** `search_and_import_makerworld` busca por palabra clave y agrega al catálogo los primeros N modelos que aún no estén (nombre, imagen, gramos y minutos del perfil de impresión, descripción reescrita por la IA si hay `LLM_API_KEY`, y categoría sugerida). Usa el mismo scraper del admin, así que necesita FlareSolverr (`FLARESOLVERR_URL`): sin él Cloudflare bloquea la descarga. Los productos nuevos quedan con la tabla de precios general.
+
+## Despliegue en producción con Coolify
+
+La imagen (`Dockerfile`) y el `docker-compose.yml` ya están listos para Coolify. El compose levanta dos servicios: la app (`catalog`) y FlareSolverr (lo necesita el scraper de MakerWorld para pasar Cloudflare).
+
+1. **Sube el código a Git.** Coolify construye desde el repositorio: lo que no esté commiteado y empujado no se despliega.
+2. En Coolify: *New Resource → Docker Compose* (o *Application* con tu repo y build pack **Docker Compose**), rama a desplegar y archivo `docker-compose.yml`.
+3. **Dominio:** en el servicio `catalog` escribe `https://tu-dominio.com:3000` (el `:3000` es el puerto interno al que debe enrutar el proxy). Es importante usar HTTPS: la cookie de sesión del admin exige HTTPS y por IP/HTTP no podrás iniciar sesión.
+4. **Variables de entorno** (pestaña *Environment Variables*; la lista completa está en `.env.example`):
+   - Obligatoria: `ADMIN_PASSWORD`. Sin ella el compose no arranca.
+   - Opcionales: `ADMIN_USERNAME`, `LLM_*`, `QWEN_IMAGE_*`, `CLOUDINARY_URL`, `VAPID_*`, `SESSION_SECRET`. Las que dejes vacías se ignoran; `SESSION_SECRET` y las claves VAPID se generan solas y se guardan en el volumen.
+   - `FLARESOLVERR_URL` ya apunta al servicio interno; no hace falta tocarla.
+5. **Volumen persistente:** `catalog_data` → `/app/data` guarda la base SQLite, las imágenes subidas y la caché. Si lo pierdes pierdes todo; actívale respaldos en Coolify y/o descarga copias desde el admin.
+6. **Health check:** la imagen incluye uno (`/healthz`, comprueba que la base responde). Coolify lo usa para saber cuándo el contenedor está listo.
+7. **Una sola réplica:** SQLite no admite varias instancias escribiendo a la vez; no escales `catalog`.
+
+**Migrar datos de un servidor existente:** detén la app vieja (para que la base quede consistente, con el WAL integrado), copia el contenido de su carpeta `data/` y colócalo en el volumen `catalog_data` del nuevo despliegue antes de iniciar la app. La imagen corrige los permisos al arrancar.
+
+**Servidor MCP en producción (arranca con el contenedor):** la propia app atiende el MCP por HTTP en `POST /mcp`, así que no hay nada más que iniciar. Está **apagado** hasta que definas `MCP_TOKEN` en Coolify (mínimo 24 caracteres; genera uno con `openssl rand -hex 32`). Ese token da acceso de escritura a cotizaciones, pagos, producción y catálogo, así que trátalo como una contraseña: se exige en cada petición (`Authorization: Bearer …`), se compara en tiempo constante, bloquea la IP tras 10 intentos fallidos y rechaza peticiones con cabecera `Origin` (navegadores). Para conectar Claude Code desde tu computadora:
+
+```bash
+claude mcp add --transport http pixkey3d https://tu-dominio.com/mcp --header "Authorization: Bearer TU_TOKEN"
+```
+
+Como corre dentro del contenedor, usa directamente la base del volumen y alcanza a FlareSolverr, así que la búsqueda en MakerWorld funciona. Los conectores personalizados de claude.ai piden OAuth, que este endpoint no implementa: úsalo con Claude Code u otro cliente MCP que acepte cabeceras. Si prefieres no exponerlo, la alternativa es `docker exec -i -u bun <contenedor> bun run mcp` (con `-u bun` para no crear archivos de la base propiedad de root).
+
+**Probar la imagen en local:** `docker compose up --build` y abre `http://localhost:3000` solo si añades temporalmente `ports: ["3000:3000"]` al servicio `catalog` (el compose no publica puertos para no chocar con el proxy de Coolify).

@@ -41,6 +41,7 @@ export interface Quote {
   status: string;
   payment_proof_url: string | null;
   payment_proof_url_final: string | null;
+  customer_id: number | null;
   printer_id: number | null;
   filament_id: number | null;
   scheduled_start: string | null;

@@ -13,6 +13,11 @@ import { type PrintProfile, type MakerWorldCollectionItem, type MakerWorldDraft,
 import { type ImageEnhanceResult, enhanceImageForCatalog, callImageEditProvider } from "../lib/image-enhance";
 import { type AdaptedDescriptionResult, type CategorySuggestion, type SubcategorySuggestion, adaptDescriptionForCatalog, generateDesign, refineDesign, parseAdaptedJson, DEFAULT_CATALOG_DESCRIPTION_PROMPT } from "../lib/design";
 import { bodyValues, parsePriceTiers, renderPriceTierRows } from "../lib/pricing";
+import { getProductionTabCounts, registerProductionPlanner, renderPlannerContent, renderProductionTabs } from "./production-planner";
+import { registerMetrics } from "./analytics";
+import { registerShipmentAdmin, renderShipmentSection } from "./shipment-admin";
+import { registerCustomersAdmin, renderCustomerPicker, renderQuoteCustomerCard } from "./customers-admin";
+import { assignQuoteToCustomer } from "../db/customers";
 
 const adminRoutes = new Hono();
 
@@ -554,6 +559,7 @@ const AdminLayout = (title: string, content: string, session?: SessionData) => {
                         <div class="nav-dropdown-menu">
                             <a href="/admin/quotes">Ver cotizaciones</a>
                             <a href="/admin/quotes/new">Nueva cotización</a>
+                            <a href="/admin/clientes">Clientes</a>
                             <a href="/admin/notificaciones">Notificaciones push</a>
                         </div>
                     </div>
@@ -563,6 +569,7 @@ const AdminLayout = (title: string, content: string, session?: SessionData) => {
                         </button>
                         <div class="nav-dropdown-menu">
                             <a href="/admin/herramientas/creador-disenios">Creador de diseños</a>
+                            <a href="/admin/metricas">Métricas del sitio</a>
                         </div>
                     </div>
                     <div class="nav-dropdown">
@@ -3527,6 +3534,7 @@ adminRoutes.get("/quotes/new", (c) => {
         <div class="bg-white shadow rounded-lg p-6 space-y-4">
           <h2 class="text-lg font-bold text-gray-800 border-b pb-2">Datos del cliente</h2>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${renderCustomerPicker()}
             <div>
               <label class="block text-sm font-semibold text-gray-700">Nombre del cliente *</label>
               <input type="text" name="customer_name" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md">
@@ -4016,6 +4024,9 @@ adminRoutes.post("/quotes/new", requireRole(["superusuario", "admin", "editor"])
     items,
   });
 
+  const pickedCustomer = Number.parseInt(formString(body.customer_id), 10);
+  if (Number.isInteger(pickedCustomer) && pickedCustomer > 0) assignQuoteToCustomer(quoteId, pickedCustomer);
+
   return c.redirect(`/admin/quotes/${quoteId}`);
 });
 
@@ -4089,6 +4100,7 @@ adminRoutes.get("/quotes/:id", (c) => {
             </div>
           </div>
 
+          ${renderQuoteCustomerCard(quote)}
           <div class="bg-white shadow rounded-lg p-6 space-y-4">
             <h2 class="text-lg font-bold text-gray-800 border-b pb-2">Estado de la Cotización</h2>
             <div class="flex items-center gap-2 justify-between">
@@ -4985,7 +4997,11 @@ adminRoutes.post("/production-settings/filaments/:id/delete", requireRole(["supe
 
 // Production pipeline/dashboard view
 adminRoutes.get("/production", (c) => {
-  const currentTab = c.req.query("tab") || "pagos";
+  const currentTab = c.req.query("tab") || "cronograma";
+  // El cronograma (planificador) vive en su propio módulo; aquí quedan las pestañas de pagos y finalizadas.
+  if (currentTab === "cronograma" || currentTab === "produccion") {
+    return c.html(AdminLayout("Planificador de producción", renderPlannerContent({ date: c.req.query("date"), error: c.req.query("error"), span: c.req.query("span"), view: c.req.query("view") }), c.get("session") as SessionData | undefined));
+  }
   const quotes = getQuotes(100);
   const printers = getPrinters();
   const filaments = getFilaments();
@@ -5290,6 +5306,7 @@ adminRoutes.get("/production", (c) => {
           ${quote.status === "finalizado" ? `
             <div class="pt-3 border-t space-y-2">
               <span class="text-xs text-green-700 font-bold bg-green-50 border border-green-200 px-3 py-1 rounded-full">&#10003; Finalizada</span>
+              <div id="envio-${quote.id}">${renderShipmentSection(quote.id, "/admin/production?tab=finalizadas")}</div>
               ${quote.payment_proof_url_final ? `<div class="mt-2"><a href="${escapeHtml(quote.payment_proof_url_final)}" target="_blank" class="text-xs text-blue-600 hover:underline">Ver comprobante de liquidación</a></div>` : ""}
             </div>
           ` : `
@@ -5337,32 +5354,17 @@ adminRoutes.get("/production", (c) => {
     `;
   }).join("");
 
-  return c.html(AdminLayout("Tubería de Producción", `
+  const tabCounts = getProductionTabCounts();
+  return c.html(AdminLayout("Producción", `
     <div class="space-y-6">
-      <div class="flex items-center justify-between border-b pb-4">
+      <div class="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 class="text-2xl font-bold text-gray-800">Tubería de Producción (Tasklist)</h1>
-          <p class="text-sm text-gray-500 mt-0.5">Controla y planifica los trabajos de impresión 3D a partir de cotizaciones despachadas.</p>
+          <h1 class="text-2xl font-extrabold text-gray-900 tracking-tight">${currentTab === "finalizadas" ? "Pedidos finalizados" : "Pedidos pendientes de pago"}</h1>
+          <p class="text-sm text-gray-500 mt-1">${currentTab === "finalizadas" ? "Pedidos entregados y liquidados." : "Sube el comprobante del anticipo para que el pedido pase al cronograma de producción."}</p>
         </div>
-        <a href="/admin/production-settings" class="bg-gray-100 hover:bg-gray-200 text-gray-700 border px-4 py-2 rounded-md text-sm font-semibold transition-colors">
-          ⚙ Ajustes de Impresoras/Bobinas
-        </a>
+        <a href="/admin/production-settings" class="bg-white hover:bg-gray-50 text-gray-700 border px-4 py-2 rounded-md text-sm font-semibold transition-colors">Impresoras y filamentos</a>
       </div>
-
-      <div class="flex border-b border-gray-200 mb-6 bg-gray-50 p-1.5 rounded-lg gap-1.5 max-w-xl">
-        <a href="/admin/production?tab=pagos" class="px-4 py-2 text-xs font-bold rounded-md transition-all flex items-center gap-1.5 ${currentTab === 'pagos' ? 'bg-yellow-500 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-200'}">
-          Pendientes de Pago
-          <span class="h-4 w-4 rounded-full bg-white text-yellow-800 flex items-center justify-center text-[10px]">${unpaidQuotes.length}</span>
-        </a>
-        <a href="/admin/production?tab=produccion" class="px-4 py-2 text-xs font-bold rounded-md transition-all flex items-center gap-1.5 ${currentTab === 'produccion' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-200'}">
-          En Impresión
-          <span class="h-4 w-4 rounded-full bg-white text-blue-800 flex items-center justify-center text-[10px]">${activeQuotes.length}</span>
-        </a>
-        <a href="/admin/production?tab=finalizadas" class="px-4 py-2 text-xs font-bold rounded-md transition-all flex items-center gap-1.5 ${currentTab === 'finalizadas' ? 'bg-green-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-200'}">
-          Finalizadas
-          <span class="h-4 w-4 rounded-full bg-white text-green-800 flex items-center justify-center text-[10px]">${finishedQuotes.length}</span>
-        </a>
-      </div>
+      ${renderProductionTabs(currentTab, { unpaid: tabCounts.unpaid, finished: tabCounts.finished })}
 
       <div class="space-y-6">
         ${cardsHtml || `
@@ -5401,7 +5403,7 @@ adminRoutes.post("/production/:id/proof", requireRole(["superusuario", "admin", 
       });
     }
   }
-  return c.redirect("/admin/production?tab=produccion");
+  return c.redirect("/admin/production?tab=cronograma");
 });
 
 adminRoutes.post("/production/:id/schedule", requireRole(["superusuario", "admin", "editor"]), async (c) => {
@@ -5425,7 +5427,7 @@ adminRoutes.post("/production/:id/schedule", requireRole(["superusuario", "admin
   // Reprograma + ajusta stock de filamento de forma atómica (ver applyQuoteSchedule).
   applyQuoteSchedule(id, printerId, scheduledStart, entries);
 
-  return c.redirect("/admin/production?tab=produccion");
+  return c.redirect("/admin/production?tab=cronograma");
 });
 
 adminRoutes.post("/production/:id/finish", requireRole(["superusuario", "admin", "editor"]), async (c) => {
@@ -5455,6 +5457,18 @@ adminRoutes.post("/production/:id/finish", requireRole(["superusuario", "admin",
   updateQuoteStatus(id, "finalizado");
   return c.redirect("/admin/production?tab=finalizadas");
 });
+
+// Planificador de cronogramas por impresora y tanda (ver production-planner.ts).
+registerProductionPlanner(adminRoutes, AdminLayout);
+
+// Métricas de visitas, catálogo y clics a WhatsApp (ver analytics.ts).
+registerMetrics(adminRoutes, AdminLayout);
+
+// Guía de Estafeta y rastreo de cada pedido (ver shipment-admin.ts).
+registerShipmentAdmin(adminRoutes);
+
+// Clientes con cuenta y su enlace único de registro (ver customers-admin.ts).
+registerCustomersAdmin(adminRoutes, AdminLayout);
 
 // ── Finance Module Routes ────────────────────────────────────────────────────
 

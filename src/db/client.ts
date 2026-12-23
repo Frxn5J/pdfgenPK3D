@@ -246,6 +246,174 @@ export function initDb() {
     )
   `);
 
+  // Planificador de producción: pedidos planeados, impresoras asignadas y tandas (placas).
+  db.run(`
+    CREATE TABLE IF NOT EXISTS production_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      quote_id INTEGER NOT NULL UNIQUE,
+      target_pieces INTEGER NOT NULL,
+      good_pieces INTEGER NOT NULL DEFAULT 0,
+      scrap_pieces INTEGER NOT NULL DEFAULT 0,
+      g_per_piece REAL NOT NULL DEFAULT 0,
+      min_per_piece REAL NOT NULL DEFAULT 0,
+      priority INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'planned',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (quote_id) REFERENCES quotes(id) ON DELETE CASCADE
+    )
+  `);
+  // Cada pieza/producto del pedido es una "línea" con su propia placa y tiempo.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS production_lines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      quote_item_id INTEGER,
+      name TEXT NOT NULL,
+      target_pieces INTEGER NOT NULL,
+      good_pieces INTEGER NOT NULL DEFAULT 0,
+      scrap_pieces INTEGER NOT NULL DEFAULT 0,
+      g_per_piece REAL NOT NULL DEFAULT 0,
+      min_per_piece REAL NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (job_id) REFERENCES production_jobs(id) ON DELETE CASCADE
+    )
+  `);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS production_assignments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      line_id INTEGER,
+      printer_id INTEGER NOT NULL,
+      pieces_assigned INTEGER NOT NULL,
+      pieces_per_plate INTEGER NOT NULL,
+      minutes_per_plate INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      FOREIGN KEY (job_id) REFERENCES production_jobs(id) ON DELETE CASCADE
+    )
+  `);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS production_batches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id INTEGER NOT NULL,
+      line_id INTEGER,
+      assignment_id INTEGER NOT NULL,
+      printer_id INTEGER NOT NULL,
+      seq INTEGER NOT NULL,
+      planned_pieces INTEGER NOT NULL,
+      est_minutes INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'planned',
+      planned_start TEXT,
+      planned_end TEXT,
+      started_at TEXT,
+      finished_at TEXT,
+      good_pieces INTEGER,
+      hold_until TEXT,
+      note TEXT,
+      FOREIGN KEY (job_id) REFERENCES production_jobs(id) ON DELETE CASCADE
+    )
+  `);
+  // Ratos en que una impresora está ocupada con otra cosa (fuera de los pedidos).
+  db.run(`
+    CREATE TABLE IF NOT EXISTS production_blocks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      printer_id INTEGER NOT NULL,
+      start_at TEXT NOT NULL,
+      end_at TEXT NOT NULL,
+      note TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  // Analítica propia: una fila por visita o evento, sin cookies y sin guardar la IP.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS analytics_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts INTEGER NOT NULL,
+      day TEXT NOT NULL,
+      hour INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      name TEXT NOT NULL,
+      path TEXT NOT NULL,
+      visitor TEXT NOT NULL,
+      device TEXT NOT NULL DEFAULT 'escritorio',
+      browser TEXT NOT NULL DEFAULT 'Otro',
+      source TEXT NOT NULL DEFAULT 'Directo',
+      ref_host TEXT NOT NULL DEFAULT '',
+      utm_source TEXT NOT NULL DEFAULT '',
+      utm_medium TEXT NOT NULL DEFAULT '',
+      utm_campaign TEXT NOT NULL DEFAULT '',
+      props TEXT NOT NULL DEFAULT '{}'
+    )
+  `);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_analytics_day ON analytics_events(day, type, name)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_analytics_visitor ON analytics_events(day, visitor)`);
+  // Envíos de pedidos terminados: guía de Estafeta (generada con Envíos Perros) y su rastreo.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS shipments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      quote_id INTEGER NOT NULL UNIQUE,
+      carrier TEXT NOT NULL DEFAULT 'Estafeta',
+      tracking_number TEXT NOT NULL,
+      shipped_at TEXT NOT NULL,
+      stage INTEGER NOT NULL DEFAULT 0,
+      manual_stage INTEGER,
+      status_text TEXT,
+      exception INTEGER NOT NULL DEFAULT 0,
+      delivered_at TEXT,
+      last_checked_at TEXT,
+      last_ok_at TEXT,
+      last_error TEXT,
+      last_raw TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (quote_id) REFERENCES quotes(id) ON DELETE CASCADE
+    )
+  `);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS shipment_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      shipment_id INTEGER NOT NULL,
+      at_ms INTEGER,
+      at_text TEXT NOT NULL DEFAULT '',
+      label TEXT NOT NULL,
+      stage INTEGER,
+      UNIQUE (shipment_id, at_text, label),
+      FOREIGN KEY (shipment_id) REFERENCES shipments(id) ON DELETE CASCADE
+    )
+  `);
+  // Clientes con cuenta propia: se registran con un enlace único que genera el administrador.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS customers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      whatsapp TEXT,
+      email TEXT,
+      postal_code TEXT,
+      password_hash TEXT,
+      registered_at TEXT,
+      invite_hash TEXT,
+      invite_expires_at TEXT,
+      session_version INTEGER NOT NULL DEFAULT 1,
+      last_login_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_email ON customers(lower(email)) WHERE email IS NOT NULL AND email <> ''`);
+  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_invite ON customers(invite_hash) WHERE invite_hash IS NOT NULL`);
+  try { db.run(`ALTER TABLE quotes ADD COLUMN customer_id INTEGER`); } catch {}
+  db.run(`CREATE INDEX IF NOT EXISTS idx_quotes_customer ON quotes(customer_id)`);
+  // Bases creadas con la primera versión del planificador (sin líneas): se agregan columnas y se
+  // convierte cada pedido existente en una sola línea "Pedido completo".
+  try { db.run(`ALTER TABLE production_assignments ADD COLUMN line_id INTEGER`); } catch {}
+  try { db.run(`ALTER TABLE production_batches ADD COLUMN line_id INTEGER`); } catch {}
+  db.run(`
+    INSERT INTO production_lines (job_id, name, target_pieces, good_pieces, scrap_pieces, g_per_piece, min_per_piece)
+    SELECT id, 'Pedido completo', target_pieces, good_pieces, scrap_pieces, g_per_piece, min_per_piece
+    FROM production_jobs WHERE id NOT IN (SELECT job_id FROM production_lines)
+  `);
+  db.run(`UPDATE production_assignments SET line_id = (SELECT MIN(l.id) FROM production_lines l WHERE l.job_id = production_assignments.job_id) WHERE line_id IS NULL`);
+  db.run(`UPDATE production_batches SET line_id = (SELECT MIN(l.id) FROM production_lines l WHERE l.job_id = production_batches.job_id) WHERE line_id IS NULL`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_production_batches_job ON production_batches(job_id)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_production_batches_printer ON production_batches(printer_id, status)`);
+
   // Migrate filaments: add stock_grams
   try {
     db.run(`ALTER TABLE filaments ADD COLUMN stock_grams REAL NOT NULL DEFAULT 1000`);

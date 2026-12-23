@@ -1,35 +1,46 @@
-FROM oven/bun:1 as builder
+# syntax=docker/dockerfile:1
+
+# ── Etapa 1: dependencias de producción ─────────────────────────────────────
+FROM oven/bun:1 AS builder
 
 WORKDIR /app
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+# Solo dependencias de runtime: Tailwind se carga por CDN, así que postcss/tailwind
+# (devDependencies) no hacen falta y la imagen queda mucho más ligera.
+RUN bun install --frozen-lockfile --production
 
 COPY . .
 
-# Tailwind CSS compile step if needed, skipping for now since we use CDN in prototype to keep it simple
-
+# ── Etapa 2: imagen final ───────────────────────────────────────────────────
 FROM oven/bun:1-slim
 
-# gosu: escalación segura root→bun en el entrypoint (patrón canónico Docker)
-RUN apt-get update && apt-get install -y ca-certificates gosu && rm -rf /var/lib/apt/lists/*
+# gosu: baja de root a "bun" en el entrypoint. tini: proceso 1 que reenvía SIGTERM y
+# limpia zombies; sin él Bun (PID 1) ignora el SIGTERM de Coolify y cada redeploy
+# espera 10 s hasta un SIGKILL.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates gosu tini \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-
-# Copy built assets
 COPY --from=builder /app .
 
-# Create volume mount point for sqlite and uploads, propiedad del usuario bun
+# Punto de montaje del volumen: base SQLite, imágenes subidas y caché.
 RUN mkdir -p /app/data/uploads && chown -R bun:bun /app/data
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+# sed: si el archivo llegó con saltos de línea de Windows (CRLF), `#!/bin/sh\r` hace que
+# el contenedor falle al arrancar con "no such file or directory".
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh && chmod +x /usr/local/bin/entrypoint.sh
 
-ENV NODE_ENV=production
-ENV PORT=3000
+ENV NODE_ENV=production \
+    PORT=3000
 
 EXPOSE 3000
 
-# El contenedor arranca como root para que el entrypoint pueda corregir
-# permisos del volumen montado, luego baja a "bun" antes de ejecutar la app.
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+# Bun no trae curl en la imagen slim, así que el health check lo hace el propio Bun.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["bun", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+# Arranca como root para corregir permisos del volumen montado y luego baja a "bun".
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
 CMD ["bun", "run", "index.ts"]

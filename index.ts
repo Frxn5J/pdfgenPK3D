@@ -1,7 +1,10 @@
 import { serve } from "bun";
 import { app } from "./src/app";
+import { startShipmentTracking } from "./src/db/shipments";
 
 const port = process.env.PORT || 3000;
+// Revisa cada 15 minutos las guías de Estafeta que siguen en camino.
+startShipmentTracking();
 
 console.log(`Server starting on port ${port}...`);
 serve({

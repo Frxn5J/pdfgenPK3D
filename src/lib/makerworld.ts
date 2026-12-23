@@ -218,16 +218,71 @@ export const scrapeMakerWorldCollection = async (rawUrl: string, clientHtml?: st
     []
   );
   if (!designs.length) throw new Error("No se encontraron artículos en esta colección. Puede estar vacía o requerir sesión iniciada en MakerWorld.");
-  return designs.map((d: any) => {
-    const id = String(d.id || d.designId || "");
-    const handle = String(d.handle || d.slug || "");
-    const itemUrl = `https://makerworld.com/es/models/${handle ? `${id}-${handle}` : id}`;
-    return {
-      id,
-      title: cleanText(d.title || d.name || `Artículo ${id}`),
-      thumbnail: String(d.coverUrl || d.cover || d.thumbnail || ""),
-      itemUrl,
-      summary: cleanText(d.summary || d.description || ""),
-    };
-  }).filter((item: MakerWorldCollectionItem) => item.id);
+  return designs.map(designToItem).filter((item: MakerWorldCollectionItem) => item.id);
+};
+
+/** Id numérico del modelo en una URL de MakerWorld ("/models/123456-nombre" → "123456"). */
+export const makerWorldModelId = (rawUrl: string): string | null => {
+  try { return new URL(rawUrl).pathname.match(/\/models\/(\d+)/)?.[1] ?? null; } catch { return null; }
+};
+
+/** Un diseño del JSON de MakerWorld → ficha de artículo (la misma forma en colecciones y búsquedas). */
+export const designToItem = (d: any): MakerWorldCollectionItem => {
+  const id = String(d?.id || d?.designId || "");
+  const handle = String(d?.handle || d?.slug || "");
+  return {
+    id,
+    title: cleanText(d?.title || d?.name || `Artículo ${id}`),
+    thumbnail: String(d?.coverUrl || d?.cover || d?.thumbnail || ""),
+    itemUrl: `https://makerworld.com/es/models/${handle ? `${id}-${handle}` : id}`,
+    summary: cleanText(d?.summary || d?.description || ""),
+  };
+};
+
+const looksLikeDesign = (o: any) =>
+  o && typeof o === "object" && !Array.isArray(o) && (o.id || o.designId) && (o.title || o.name) && (o.coverUrl || o.cover || o.thumbnail || o.designCreator || o.handle);
+
+/**
+ * Busca la lista de diseños dentro de los datos de una página de MakerWorld. Prueba las rutas
+ * conocidas y, si MakerWorld las movió, recorre el JSON buscando la primera lista de diseños.
+ */
+export const findDesigns = (pageProps: Record<string, any>): any[] => {
+  const known = [
+    pageProps?.searchResult?.hits, pageProps?.searchResult?.designs, pageProps?.searchResults?.hits, pageProps?.search?.hits,
+    pageProps?.designs, pageProps?.hits, pageProps?.models, pageProps?.designList,
+  ];
+  const direct = known.find((list) => Array.isArray(list) && list.some(looksLikeDesign));
+  if (direct) return direct.filter(looksLikeDesign);
+  let found: any[] = [];
+  const walk = (node: any, depth: number) => {
+    if (found.length || depth > 10 || !node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      if (node.filter(looksLikeDesign).length >= 1 && node.filter(looksLikeDesign).length >= node.length / 2) { found = node.filter(looksLikeDesign); return; }
+      for (const child of node) walk(child, depth + 1);
+      return;
+    }
+    for (const key of Object.keys(node)) walk(node[key], depth + 1);
+  };
+  walk(pageProps, 0);
+  return found;
+};
+
+/** Busca modelos por palabra clave en MakerWorld. Necesita FlareSolverr (Cloudflare bloquea la descarga directa). */
+export const searchMakerWorld = async (keyword: string, clientHtml?: string): Promise<MakerWorldCollectionItem[]> => {
+  const term = keyword.trim();
+  if (!term) throw new Error("Escribe qué quieres buscar en MakerWorld.");
+  const sourceUrl = normalizeMakerWorldUrl(`https://makerworld.com/es/search/models?keyword=${encodeURIComponent(term)}`);
+  const html = clientHtml && !isCloudflareChallenge(clientHtml) ? clientHtml : await fetchMakerWorldHtml(sourceUrl);
+  const nextRaw = html.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
+  if (!nextRaw) throw new Error("La página de búsqueda de MakerWorld no trae datos legibles (puede haber cambiado su formato). Pega links de modelos con import_makerworld_product.");
+  let pageProps: Record<string, any>;
+  try {
+    pageProps = JSON.parse(decodeEntities(nextRaw))?.props?.pageProps || {};
+  } catch {
+    throw new Error("No se pudieron leer los resultados de búsqueda de MakerWorld.");
+  }
+  const seen = new Set<string>();
+  const items = findDesigns(pageProps).map(designToItem).filter((item) => item.id && !seen.has(item.id) && seen.add(item.id));
+  if (!items.length) throw new Error(`MakerWorld no devolvió modelos para «${term}».`);
+  return items;
 };

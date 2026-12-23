@@ -7,3 +7,7 @@ export * from "./catalog";
 export * from "./quotes";
 export * from "./finance";
 export * from "./users";
+export * from "./production";
+export * from "./analytics";
+export * from "./shipments";
+export * from "./customers";

@@ -2,10 +2,11 @@ import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
-import { initDb } from "./db/schema";
+import { db, initDb } from "./db/schema";
 import { ensureSessionSecret, requireAuth } from "./lib/session";
 import { publicRoutes } from "./routes/public";
 import { adminRoutes } from "./routes/admin";
+import { handleMcpHttp } from "./mcp/http";
 import { getCookie, setCookie } from "hono/cookie";
 import { join } from "path";
 import * as fs from "fs";
@@ -17,7 +18,21 @@ ensureSessionSecret();
 
 const app = new Hono();
 
+// Health check para Docker/Coolify. Va antes del logger a propósito: se consulta cada
+// pocos segundos y no debe llenar el log ni pasar por cabeceras, sesión o analítica.
+app.get("/healthz", (c) => {
+  try {
+    db.query("SELECT 1").get();
+    return c.text("ok", 200, { "Cache-Control": "no-store" });
+  } catch {
+    return c.text("db error", 503, { "Cache-Control": "no-store" });
+  }
+});
+
 app.use("*", logger());
+
+// Servidor MCP por HTTP (apagado salvo que exista MCP_TOKEN). Autentica por sí mismo con Bearer.
+app.all("/mcp", handleMcpHttp);
 
 // Cabeceras de seguridad: HSTS (prod tras TLS), nosniff, anti-clickjacking,
 // referrer-policy. La CSP es permisiva en scripts/estilos inline porque las

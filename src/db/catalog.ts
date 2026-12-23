@@ -169,3 +169,58 @@ export function replaceProductPriceTiers(productId: number, tiers: Omit<PriceTie
   });
   transaction(productId, tiers);
 }
+
+export interface NewProduct {
+  name: string;
+  description?: string | null;
+  image_url?: string | null;
+  makerworld_url?: string | null;
+  filament_grams?: number;
+  print_time_mins?: number;
+  extra_costs?: number;
+  /** true = usa la tabla de precios por volumen general del catálogo. */
+  use_default_pricing?: boolean;
+  category_id?: number | null;
+  subcategory_id?: number | null;
+}
+
+export function createProduct(input: NewProduct): number {
+  const row = db.query<{ id: number }, [string, string | null, string | null, string | null, number, number, number, number, number | null, number | null]>(`
+    INSERT INTO products (name, description, image_url, makerworld_url, filament_grams, print_time_mins, extra_costs, use_default_pricing, sort_order, category_id, subcategory_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING id
+  `).get(
+    input.name.trim().slice(0, 200),
+    input.description?.trim() || null,
+    input.image_url || null,
+    input.makerworld_url || null,
+    input.filament_grams ?? 0,
+    Math.round(input.print_time_mins ?? 0),
+    input.extra_costs ?? 0,
+    input.use_default_pricing === false ? 0 : 1,
+    input.category_id ?? null,
+    input.subcategory_id ?? null,
+  )!;
+  return row.id;
+}
+
+export interface ProductPatch {
+  name?: string;
+  description?: string | null;
+  filament_grams?: number;
+  print_time_mins?: number;
+  extra_costs?: number;
+  category_id?: number | null;
+  subcategory_id?: number | null;
+}
+
+/** Cambia solo los campos indicados. Devuelve false si el producto no existe. */
+export function updateProductFields(id: number, patch: ProductPatch): boolean {
+  const current = getProduct(id);
+  if (!current) return false;
+  const next = { ...current, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } as Product;
+  db.run(
+    `UPDATE products SET name = ?, description = ?, filament_grams = ?, print_time_mins = ?, extra_costs = ?, category_id = ?, subcategory_id = ? WHERE id = ?`,
+    [next.name.trim().slice(0, 200) || current.name, next.description, next.filament_grams, Math.round(next.print_time_mins), next.extra_costs, next.category_id, next.subcategory_id, id],
+  );
+  return true;
+}

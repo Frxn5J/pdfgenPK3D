@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import { join } from "path";
 import * as fs from "fs";
 import sharp from "sharp";
+import { currency, normalizeWhatsappNumber, getShippingSettings, normalizeShippingMethod, buildQuoteMessage, priceQuote } from "../lib/quote-pricing";
 import { createQuote, getConfig, getProducts, getFeaturedProducts, getDefaultPriceTiers, getProductPriceTiers, updateQuoteMessage, getCategories, getSubcategories, type Category, type Subcategory, type Product } from "../db/schema";
 import { buildManifest, serviceWorkerJs, renderAppIconSvg, pwaHeadTags, pwaRegisterScript, sendPushToAll } from "../pwa";
 import { imgTag } from "../lib/html";
@@ -10,8 +11,19 @@ import { cleanText } from "../lib/text";
 import { buildHeadMeta, buildJsonLd, resolveOrigin, escXml, type SeoProduct } from "../lib/seo";
 import { resolveImageBytes } from "../lib/images";
 import { isCloudinaryUrl, cloudinaryTransformed } from "../lib/cloudinary";
+import { TRACKING_SCRIPT, registerAnalyticsCollector, trackServerEvent } from "./analytics";
+import { attachQuoteToSessionCustomer, registerClientOrders } from "./client-orders";
 
 const publicRoutes = new Hono();
+
+// Cuenta visitas y recibe los eventos anónimos del navegador (ver analytics.ts).
+registerAnalyticsCollector(publicRoutes);
+
+// Panel "Mis pedidos": avance de producción y rastreo del envío para el cliente (ver client-orders.ts).
+registerClientOrders(publicRoutes, (title, content) => Layout(
+  title, content, getConfig(), undefined, undefined,
+  `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">`,
+));
 
 // ── Optimizador de imágenes (/img) ──────────────────────────────────────────
 // Redimensiona y convierte a WebP con caché en disco. Acepta rutas locales de
@@ -145,54 +157,6 @@ const renderAdminHtml = (text: string | undefined, className = "theme-copy") => 
 };
 
 const formatVolume = (min: number, max: number | null) => max ? `${min} a ${max} piezas` : `${min} o más piezas`;
-const currency = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
-const normalizeWhatsappNumber = (value: string) => {
-  const digits = value.replace(/\D/g, "");
-  if (digits.length === 10) return `52${digits}`;
-  return digits || "524961266304";
-};
-
-const numberConfig = (value: unknown, fallback: number) => {
-  const parsed = Number.parseFloat(String(value ?? ""));
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
-const integerConfig = (value: unknown, fallback: number) => {
-  const parsed = Number.parseInt(String(value ?? ""), 10);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
-const getShippingSettings = (config: Record<string, string>) => {
-  const freeMinPieces = integerConfig(config.free_shipping_min_pieces, 501);
-  const correosMaxPieces = integerConfig(config.shipping_correos_max_pieces, 200);
-  return {
-    provider: String(config.shipping_provider || "Estafeta").trim() || "Estafeta",
-    price: Math.max(0, numberConfig(config.shipping_price, 150)),
-    expressPrice: Math.max(0, numberConfig(config.shipping_express_price, 300)),
-    correosPrice: Math.max(0, numberConfig(config.shipping_correos_price, 50)),
-    correosMaxPieces: correosMaxPieces > 0 ? correosMaxPieces : null,
-    freeMinPieces: freeMinPieces > 0 ? freeMinPieces : null,
-  };
-};
-
-type ShippingMethod = "standard" | "express" | "correos";
-
-const normalizeShippingMethod = (value: unknown): ShippingMethod =>
-  value === "express" || value === "correos" ? value : "standard";
-
-const shippingMethodLabel = (settings: ReturnType<typeof getShippingSettings>, method: ShippingMethod) =>
-  method === "express" ? `${settings.provider} Express` : method === "correos" ? "Correos de México" : settings.provider;
-
-const shippingForPieces = (config: Record<string, string>, totalPieces: number, method: unknown = "standard") => {
-  const settings = getShippingSettings(config);
-  const requested = normalizeShippingMethod(method);
-  const correosAllowed = settings.correosMaxPieces == null || totalPieces < settings.correosMaxPieces;
-  const effective: ShippingMethod = requested === "correos" && !correosAllowed ? "standard" : requested;
-  const base = effective === "express" ? settings.expressPrice : effective === "correos" ? settings.correosPrice : settings.price;
-  const cost = settings.freeMinPieces && totalPieces >= settings.freeMinPieces ? 0 : base;
-  return { ...settings, method: effective, provider: shippingMethodLabel(settings, effective), cost };
-};
-
 const RETAIL_TIER = { min_volume: 1, max_volume: 24, price: 50, delivery_time: "4 a 7 días hábiles" };
 
 const shippingLine = (config: Record<string, string>) => {
@@ -207,17 +171,6 @@ const displayTiers = <T extends { min_volume: number; max_volume: number | null;
   const normalized = tiers.map((t) => ({ ...t, max_volume: t.max_volume ?? null }));
   if (normalized.some((t) => t.min_volume === 1)) return normalized;
   return [{ ...RETAIL_TIER } as T, ...normalized];
-};
-
-const tierForQuantity = <T extends { min_volume: number; max_volume: number | null }>(tiers: T[], totalPieces: number) => {
-  const sorted = [...tiers].sort((a, b) => a.min_volume - b.min_volume);
-  if (sorted.length === 0) return null;
-  const inRange = sorted.find((tier) => totalPieces >= tier.min_volume && (!tier.max_volume || totalPieces <= tier.max_volume));
-  if (inRange) return inRange;
-  // Fuera de rango por arriba (501+ con max null se cotiza): no hay precio cerrado.
-  const last = sorted[sorted.length - 1];
-  if (!last.max_volume && totalPieces > last.min_volume) return null;
-  return sorted[0];
 };
 
 const buildThemeCss = (config: Record<string, string>) => {
@@ -441,6 +394,8 @@ const buildThemeCss = (config: Record<string, string>) => {
     .ln-hero h1 span { color: color-mix(in srgb, var(--cover-text) 52%, transparent); }
     .ln-hero-sub { color: color-mix(in srgb, var(--cover-text) 72%, transparent); font-size: 1.12rem; line-height: 1.65; margin: 0; max-width: 34rem; }
     .ln-hero-actions { display: flex; flex-wrap: wrap; gap: .85rem; margin-top: .5rem; }
+    .ln-hero-track { margin: .25rem 0 0; font-size: .92rem; color: color-mix(in srgb, var(--cover-text) 72%, transparent); }
+    .ln-hero-track a { color: var(--cover-text); font-weight: 600; text-underline-offset: 3px; }
     .ln-btn-outline { display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--cover-text); font-size: .95rem; font-weight: 700; padding: .95rem 1.6rem; border-radius: var(--button-radius); border: 1px solid color-mix(in srgb, var(--cover-text) 28%, transparent); text-decoration: none; transition: background .15s, border-color .15s; }
     .ln-btn-outline:hover { background: color-mix(in srgb, var(--cover-text) 8%, transparent); border-color: color-mix(in srgb, var(--cover-text) 50%, transparent); }
     .ln-hero-trust { display: flex; flex-wrap: wrap; gap: .6rem; padding-top: .75rem; }
@@ -695,6 +650,7 @@ const Layout = (
   lcpImage?: string,
   extraHead?: string,
   bodyClass = "",
+  trackPages = !!seo,
 ) => {
   const cardStyle = choice(config.card_style, ["flat", "bordered", "minimal"], "flat");
   const density = choice(config.layout_density, ["compact", "comfortable", "spacious"], "comfortable");
@@ -722,6 +678,7 @@ const Layout = (
   console.log('[dm] init: ls='+s+' prefers='+d+' applied='+t);
 })();</script>` : ""}
     ${content}
+    ${trackPages ? TRACKING_SCRIPT : ""}
     ${pwaRegisterScript()}
 </body>
 </html>
@@ -838,43 +795,6 @@ const groupCatalog = (
   }
   if (orphans.length > 0) groups.push({ category: null, subgroups: [{ subcategory: null, products: orphans }] });
   return groups;
-};
-
-type QuoteLine = {
-  productId: number;
-  productName: string;
-  quantity: number;
-  unitPrice: number;
-  subtotal: number;
-  tier: { min_volume: number; max_volume: number | null; delivery_time: string } | null;
-};
-
-const buildQuoteMessage = (input: {
-  quoteId?: number;
-  customerName: string;
-  postalCode: string;
-  requiresInvoice?: boolean;
-  totalPieces: number;
-  lines: QuoteLine[];
-  subtotal: number;
-  iva?: number;
-  shippingProvider: string;
-  shippingCost: number;
-  grandTotal: number;
-}) => {
-  const hasMissingPrice = input.lines.some((line) => !line.tier);
-  const lines = input.lines.map((line, index) => {
-    const unit = line.tier ? currency.format(line.unitPrice) : "A cotizar";
-    const subtotal = line.tier ? currency.format(line.subtotal) : "A cotizar";
-    const delivery = line.tier?.delivery_time ? ` · Entrega: ${line.tier.delivery_time}` : "";
-    return `${index + 1}. ${line.productName} - ${line.quantity} piezas - ${unit} c/u - ${subtotal}${delivery}`;
-  }).join("\n");
-  const ivaLine = input.requiresInvoice ? `IVA (16%): ${hasMissingPrice ? "A cotizar" : currency.format(input.iva || 0)}\n` : "";
-  const ivaNote = input.requiresInvoice
-    ? "Precios unitarios antes de IVA. Total con IVA del 16% incluido.\n"
-    : "Precios antes de IVA. Sin factura no se suma IVA.\n";
-
-  return `Hola PIXKEY3D, quiero cotizar este pedido:\n\n${input.quoteId ? `Folio: #${input.quoteId}\n` : ""}Nombre: ${input.customerName}\nCódigo postal: ${input.postalCode}${input.requiresInvoice ? "\nRequiere factura: Sí" : ""}\n\nProductos (precios antes de IVA):\n${lines}\n\nTotal de piezas: ${input.totalPieces}\nSubtotal estimado (antes de IVA): ${hasMissingPrice ? "A cotizar" : currency.format(input.subtotal)}\n${ivaLine}${ivaNote}Envío estimado (${input.shippingProvider}): ${input.shippingCost > 0 ? currency.format(input.shippingCost) : "Gratis"}\nTotal estimado: ${hasMissingPrice ? "A cotizar" : currency.format(input.grandTotal)}\n\nQuedo pendiente de la cotización final con envío.`;
 };
 
 const renderCoverSection = (config: Record<string, string>) => `
@@ -1062,8 +982,17 @@ const renderProductsSection = (
       category = chip.dataset.chip || 'all';
       chips.forEach((c) => c.setAttribute('aria-pressed', c === chip ? 'true' : 'false'));
       apply();
+      if (window.pkTrack && category !== 'all') window.pkTrack('filter', { value: (chip.textContent || '').trim() });
     }));
-    if (search) search.addEventListener('input', apply);
+    let searchTimer = 0;
+    if (search) search.addEventListener('input', () => {
+      apply();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        const q = (search.value || '').trim();
+        if (window.pkTrack && q.length >= 3) window.pkTrack('search', { q: q });
+      }, 1200);
+    });
   })();
   </script>` : "";
   return `
@@ -1120,8 +1049,9 @@ const renderLandingNav = (config: Record<string, string>) => {
       <a href="#proceso">Proceso</a>
       <a href="#ubicacion">Ubicación</a>
       <a href="#faq">FAQ</a>
+      <a href="/mis-pedidos">Mis pedidos</a>
     </nav>
-    <a class="ln-nav-cta" href="${escapeHtml(waHref(config))}" target="_blank" rel="noopener noreferrer">
+    <a class="ln-nav-cta" data-wa="nav" href="${escapeHtml(waHref(config))}" target="_blank" rel="noopener noreferrer">
       Cotizar por WhatsApp
     </a>
     ${config.dark_mode_enabled !== "0" ? `<button id="dm-toggle" aria-label="Cambiar tema" style="background:none;border:0;cursor:pointer;color:var(--cover-text);padding:.5rem;display:flex;align-items:center;line-height:1" onclick="(function(){
@@ -1187,13 +1117,14 @@ const renderLandingHero = (config: Record<string, string>) => {
       <h1>${escapeHtml(title)}</h1>
       <p class="ln-hero-sub">${escapeHtml(subtitle)}</p>
       <div class="ln-hero-actions">
-        <a class="ln-btn-primary" href="${escapeHtml(waHref(config))}" target="_blank" rel="noopener noreferrer">
+        <a class="ln-btn-primary" data-wa="hero" href="${escapeHtml(waHref(config))}" target="_blank" rel="noopener noreferrer">
           ${msi("chat")} Cotizar por WhatsApp
         </a>
         <a class="ln-btn-outline" href="${escapeHtml(ctaHref)}"${isExternal ? ' target="_blank" rel="noopener"' : ""}>
           ${escapeHtml(ctaLabel)}
         </a>
       </div>
+      <p class="ln-hero-track">¿Ya hiciste un pedido? <a href="/mis-pedidos">Sigue su avance</a></p>
       <div class="ln-hero-trust" aria-label="Características clave">
         <div class="ln-trust-item">${msi("inventory_2", "msi")} <span>Min. 25 piezas</span></div>
         <div class="ln-trust-item">${msi("local_shipping", "msi")} <span>Envío Nacional</span></div>
@@ -1245,7 +1176,7 @@ const renderLandingPricing = (config: Record<string, string>, tiers: ReturnType<
       <div>
       <p class="ln-table-note">Llaveros: mínimo 25 piezas para mayoreo · Menudeo 1 a 24 piezas a ${currency.format(50)} · Figuras desde 3 piezas (la mayoría sigue esta tabla; hay figuras más caras y más baratas según modelo, colores, diseño y entrega) · 501+ piezas: precio y entrega según modelo, colores, diseño y entrega, se cotiza el proyecto.</p>
       </div>
-      <a class="ln-btn-solid" href="${escapeHtml(waHref(config, "Hola, me interesa una cotización empresarial"))}" target="_blank" rel="noopener noreferrer">
+      <a class="ln-btn-solid" data-wa="precios" href="${escapeHtml(waHref(config, "Hola, me interesa una cotización empresarial"))}" target="_blank" rel="noopener noreferrer">
         Solicitar cotización empresarial
       </a>
     </div>
@@ -1264,7 +1195,7 @@ const renderLandingFeatured = (
     <h2 class="ln-heading-light">${escapeHtml(config.landing_featured_title || "Nuestros Productos")}</h2>
     <div class="ln-feat-grid">
       ${featured.map(({ product }) => `
-      <a class="ln-feat-card landing-featured-card" href="/catalogo">
+      <a class="ln-feat-card landing-featured-card" href="/catalogo" data-track="feat_click" data-name="${escapeHtml(product.name)}">
         <div class="ln-feat-img">${product.image_url
           ? imgTag({ src: optimizedImageSrc(product.image_url, 800), alt: product.name, w: 400, h: 300, className: "product-image", lazy: true })
           : `<div class="product-image-fallback">Sin imagen</div>`}</div>
@@ -1306,7 +1237,7 @@ const renderLandingProcess = (config: Record<string, string>) => {
       </div>
     </div>
     <div class="ln-steps-cta">
-      <a class="ln-btn-solid" href="${escapeHtml(waHref(config))}" target="_blank" rel="noopener noreferrer">
+      <a class="ln-btn-solid" data-wa="proceso" href="${escapeHtml(waHref(config))}" target="_blank" rel="noopener noreferrer">
         ${msi("chat")} Empezar cotización
       </a>
     </div>
@@ -1346,7 +1277,7 @@ const renderLandingLocation = (config: Record<string, string>) => {
             ${msi("phone", "msi")}
             <div class="ln-location-item-body">
               <span class="ln-location-label">WhatsApp</span>
-              <span class="ln-location-value"><a href="${escapeHtml(wa)}" target="_blank" rel="noopener">${escapeHtml(displayPhone)}</a></span>
+              <span class="ln-location-value"><a data-wa="ubicacion" href="${escapeHtml(wa)}" target="_blank" rel="noopener">${escapeHtml(displayPhone)}</a></span>
             </div>
           </div>` : ""}
         </div>
@@ -1417,7 +1348,7 @@ const renderLandingCtaBanner = (config: Record<string, string>) => {
 <section class="ln-cta-banner">
   <h2>${escapeHtml(title)}</h2>
   <p>${escapeHtml(text)}</p>
-  <a class="ln-cta-btn" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">
+  <a class="ln-cta-btn"${href.includes("wa.me/") ? ' data-wa="banner"' : ""} href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">
     ${msi("chat")} ${escapeHtml(label)}
   </a>
 </section>`;
@@ -1446,10 +1377,11 @@ const renderLandingFooter = (config: Record<string, string>) => {
       <a href="/catalogo">Ver catálogo</a>
       <a href="#precios">Precios por volumen</a>
       <a href="#catalogo">Productos destacados</a>
+      <a href="/mis-pedidos">Seguir mi pedido</a>
     </div>
     <div class="ln-footer-col">
       <p class="ln-footer-col-title">Contacto</p>
-      ${displayPhone ? `<a href="${escapeHtml(wa)}" target="_blank" rel="noopener">${msi("phone", "msi")} ${escapeHtml(displayPhone)}</a>` : ""}
+      ${displayPhone ? `<a data-wa="pie" href="${escapeHtml(wa)}" target="_blank" rel="noopener">${msi("phone", "msi")} ${escapeHtml(displayPhone)}</a>` : ""}
       <a href="mailto:contacto@pixkey3d.com">${msi("mail", "msi")} contacto@pixkey3d.com</a>
       <a href="#ubicacion">${msi("location_on", "msi")} San Luis Potosí, SLP</a>
       <a href="#proceso">${msi("schedule", "msi")} Lun–Vie 9–18h · Sáb 9–14h</a>
@@ -1687,6 +1619,7 @@ const renderShopScript = (products: Array<{
   };
 
   const openWhatsapp = (message, targetWindow) => {
+    if (window.pkTrack) window.pkTrack('wa_open', { src: 'carrito' });
     const url = 'https://wa.me/' + whatsappNumber + '?text=' + encodeURIComponent(message);
     if (targetWindow && !targetWindow.closed) {
       targetWindow.location.href = url;
@@ -1733,6 +1666,7 @@ const renderShopScript = (products: Array<{
       if (!product) return;
       const existing = cart.get(id);
       cart.set(id, { product, quantity: (existing?.quantity || 0) + quantity });
+      if (window.pkTrack) window.pkTrack('add_to_cart', { name: product.name, qty: quantity });
       renderCart();
       document.getElementById('cotizacion')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
@@ -1755,6 +1689,7 @@ const renderShopScript = (products: Array<{
     if (target?.id === 'quote-button') {
       if (cart.size === 0) return;
       if (!customer) {
+        if (window.pkTrack) window.pkTrack('quote_modal', { pieces: cartTotalPieces() });
         modal?.classList.add('open');
         setTimeout(() => document.getElementById('customer-name')?.focus(), 0);
         return;
@@ -2068,6 +2003,8 @@ const defaultAviso = (name: string, wa: string, hostname: string, date: string) 
       <li>WhatsApp: <a href="https://wa.me/${wa}" style="color:var(--brand-primary);">+${wa}</a></li>
       <li>Correo: contacto@${hostname}</li>
     </ul>
+    <h2 style="margin:2rem 0 1rem;">Estadísticas anónimas del sitio</h2>
+    <p class="theme-copy">Para saber qué páginas se visitan y mejorar el sitio, contamos visitas y clics de forma anónima. No usamos cookies, no guardamos su dirección IP y no podemos identificarle ni seguirle de un día a otro. Si su navegador tiene activada la opción «No rastrear», no registramos nada.</p>
     <h2 style="margin:2rem 0 1rem;">Cambios al aviso</h2>
     <p class="theme-copy">Nos reservamos el derecho de actualizar este aviso en cualquier momento. Los cambios se publicarán en esta página.</p>
     <p class="theme-copy" style="margin-top:2rem;opacity:.65;font-size:.9rem;">Última actualización: ${date}</p>`;
@@ -2097,7 +2034,7 @@ publicRoutes.get("/aviso-privacidad", (c) => {
   const body = cleanText(config.aviso_privacidad_content)
     ? renderAdminHtml(config.aviso_privacidad_content)
     : defaultAviso(name, wa, new URL(origin).hostname, date);
-  return c.html(Layout("Aviso de Privacidad", legalPageShell("Aviso de Privacidad", body), config));
+  return c.html(Layout("Aviso de Privacidad", legalPageShell("Aviso de Privacidad", body), config, undefined, undefined, undefined, "", true));
 });
 
 publicRoutes.get("/terminos", (c) => {
@@ -2108,7 +2045,7 @@ publicRoutes.get("/terminos", (c) => {
   const body = cleanText(config.terminos_content)
     ? renderAdminHtml(config.terminos_content)
     : defaultTerminos(name, provider, date);
-  return c.html(Layout("Términos y Condiciones", legalPageShell("Términos y Condiciones", body), config));
+  return c.html(Layout("Términos y Condiciones", legalPageShell("Términos y Condiciones", body), config, undefined, undefined, undefined, "", true));
 });
 
 publicRoutes.post("/api/quotes", async (c) => {
@@ -2152,23 +2089,7 @@ publicRoutes.post("/api/quotes", async (c) => {
       return c.json({ error: "No se encontraron productos válidos para cotizar." }, 400);
     }
 
-    const lines: QuoteLine[] = Array.from(selected.values()).map(({ product, priceTiers, quantity }) => {
-      const tier = tierForQuantity(priceTiers, totalPieces);
-      const unitPrice = tier ? Number(tier.price) : 0;
-      return {
-        productId: product.id,
-        productName: product.name,
-        quantity,
-        unitPrice,
-        subtotal: unitPrice * quantity,
-        tier: tier ? { min_volume: tier.min_volume, max_volume: tier.max_volume, delivery_time: tier.delivery_time } : null,
-      };
-    });
-
-    const subtotal = lines.reduce((sum, line) => sum + line.subtotal, 0);
-    const iva = requiresInvoice ? Math.round(subtotal * 0.16 * 100) / 100 : 0;
-    const shipping = shippingForPieces(config, totalPieces, shippingMethod);
-    const grandTotal = subtotal + iva + shipping.cost;
+    const { lines, subtotal, iva, shipping, grandTotal } = priceQuote(config, Array.from(selected.values()), { requiresInvoice, shippingMethod });
     const whatsappNumber = normalizeWhatsappNumber(config.quote_whatsapp_number || "4961266304");
     const messageWithoutFolio = buildQuoteMessage({
       customerName,
@@ -2206,6 +2127,9 @@ publicRoutes.post("/api/quotes", async (c) => {
         delivery_time: line.tier?.delivery_time ?? null,
       })),
     });
+
+    await attachQuoteToSessionCustomer(c, quoteId);
+    trackServerEvent(c, "quote_saved", { pieces: totalPieces, total: Math.round(grandTotal) });
 
     const message = buildQuoteMessage({
       quoteId,
