@@ -1,4 +1,30 @@
+# Dependencias y datos: se instalan en la imagen / viven en el volumen, nunca se copian.
 node_modules
 data/
+
+# Secretos y configuración local
 .env
+.env.*
+!.env.example
+
+# Control de versiones, editores y herramientas de IA
+.git
+.gitignore
+.gitattributes
+.claude
+.commandcode
+.agents
+.vscode
+.idea
+.mcp.json
+skills-lock.json
 .DS_Store
+
+# No hacen falta para ejecutar la app
+tests/
+*.md
+bun_out.txt
+bun_err.txt
+Dockerfile
+docker-compose*.yml
+.dockerignore

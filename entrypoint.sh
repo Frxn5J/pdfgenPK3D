@@ -3,9 +3,9 @@
 #   1. Arrancar como root para corregir ownership de volúmenes montados.
 #   2. Ejecutar la app como usuario sin privilegios.
 #
-# El volumen catalog_data puede tener ownership de root si fue creado por
-# una imagen anterior que no incluía el chown. gosu hace el switch de forma
-# segura (equivalente a sudo -u bun --preserve-env exec "$@").
+# El volumen de datos (catalog_data) puede tener ownership de root si lo creó una imagen
+# anterior o Coolify. gosu hace el cambio de usuario de forma segura (equivale a
+# `sudo -u bun`, pero sin dejar un proceso intermedio: el comando pasa a ser el proceso).
 set -e
 
 DATA_DIR=/app/data

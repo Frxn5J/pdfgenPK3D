@@ -1,0 +1,5 @@
+# Los scripts y archivos de Docker se ejecutan en Linux: siempre LF, aunque se editen en Windows.
+*.sh text eol=lf
+Dockerfile text eol=lf
+docker-compose*.yml text eol=lf
+.dockerignore text eol=lf

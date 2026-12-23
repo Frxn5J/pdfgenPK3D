@@ -1,23 +1,58 @@
-version: '3.8'
-
+# Despliegue en Coolify (build pack "Docker Compose") o en cualquier host con Docker.
+#
+# - Sin `ports:`: Coolify enruta con su proxy (Traefik). En el campo "Domains" del servicio
+#   `catalog` pon https://tu-dominio.com:3000 (el :3000 le dice al proxy el puerto interno).
+# - Las variables ${...} aparecen en la pestaña "Environment Variables" de Coolify.
+#   ADMIN_PASSWORD es obligatoria; las demás son opcionales y vacías = no definidas.
+# - SQLite: una sola réplica. No escales `catalog` a más de una instancia.
 services:
   catalog:
     build: .
-    restart: always
-    ports:
-      - "3001:3000"
+    restart: unless-stopped
+    expose:
+      - "3000"
     volumes:
+      # Base de datos, imágenes subidas y caché. SIN este volumen se pierde todo en cada deploy.
       - catalog_data:/app/data
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - FLARESOLVERR_URL=http://flaresolverr:8191/v1
+      # FlareSolverr corre en el mismo compose: así lo alcanza el scraper de MakerWorld.
+      - FLARESOLVERR_URL=${FLARESOLVERR_URL:-http://flaresolverr:8191/v1}
+      # Acceso al panel /admin (la cookie de sesión exige HTTPS: usa el dominio, no la IP)
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-Frxn5J}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?Define ADMIN_PASSWORD en las variables de entorno}
+      # Servidor MCP por HTTP en POST /mcp (para que Claude opere el sistema). Vacío = apagado.
+      # Mínimo 24 caracteres; genéralo con: openssl rand -hex 32
+      - MCP_TOKEN=${MCP_TOKEN:-}
+      # Si se deja vacío, la app genera uno y lo guarda en el volumen
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      # IA: descripciones de catálogo
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-}
+      - LLM_FALLBACK_MODELS=${LLM_FALLBACK_MODELS:-}
+      - LLM_TEMPERATURE=${LLM_TEMPERATURE:-}
+      - LLM_DESCRIPTION_MAX_WORDS=${LLM_DESCRIPTION_MAX_WORDS:-}
+      # IA: mejora de imágenes
+      - QWEN_IMAGE_BASE_URL=${QWEN_IMAGE_BASE_URL:-}
+      - QWEN_IMAGE_ROUTE=${QWEN_IMAGE_ROUTE:-}
+      - QWEN_IMAGE_ENDPOINT=${QWEN_IMAGE_ENDPOINT:-}
+      - QWEN_IMAGE_API_KEY=${QWEN_IMAGE_API_KEY:-}
+      - QWEN_IMAGE_MODEL=${QWEN_IMAGE_MODEL:-}
+      - QWEN_IMAGE_TIMEOUT_MS=${QWEN_IMAGE_TIMEOUT_MS:-}
+      # Imágenes en Cloudinary (opcional)
+      - CLOUDINARY_URL=${CLOUDINARY_URL:-}
+      # Notificaciones push: si se dejan vacías se generan y guardan en el volumen
+      - VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY:-}
+      - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
+      - VAPID_SUBJECT=${VAPID_SUBJECT:-}
     depends_on:
       - flaresolverr
 
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
-    restart: always
+    restart: unless-stopped
     # Sin mapeo de puertos al host: solo accesible por la red interna de compose
     # (el servicio "catalog" lo alcanza vía http://flaresolverr:8191).
     expose:
