@@ -109,7 +109,7 @@ function clientPage(name: string, id: string) {
 <body>
 <header><h1>${escapeHtml(name)}</h1><p id="hint">Gíralo con el dedo para verlo por todos lados.</p></header>
 <model-viewer src="/ar/${escapeHtml(id)}/modelo.glb" alt="${escapeHtml(name)}" camera-controls auto-rotate shadow-intensity="1"
-  ar ar-modes="scene-viewer quick-look" ar-scale="fixed" ar-placement="floor">
+  ar ar-modes="webxr scene-viewer quick-look" ar-scale="fixed" ar-placement="floor">
   <button type="button" slot="ar-button" class="ar">Ver en mi mesa</button>
 </model-viewer>
 <footer>
@@ -142,9 +142,11 @@ export function registerArClient(router: Hono<any>) {
   router.get("/ar/:id/modelo.glb", (c) => {
     const glb = getArFile(c.req.param("id"));
     if (!glb) return c.text("No existe.", 404);
-    return new Response(new Uint8Array(glb), {
-      headers: { "content-type": "model/gltf-binary", "cache-control": "private, max-age=86400" },
-    });
+    const headers: Record<string, string> = { "content-type": "model/gltf-binary", "cache-control": "private, max-age=86400", vary: "Accept-Encoding" };
+    // Comprimido pesa unas diez veces menos, y ni el proxy ni Cloudflare comprimen este tipo de archivo.
+    const gzip = /\bgzip\b/.test(c.req.header("accept-encoding") ?? "");
+    if (gzip) headers["content-encoding"] = "gzip";
+    return new Response(gzip ? Bun.gzipSync(new Uint8Array(glb)) : new Uint8Array(glb), { headers });
   });
 }
 

@@ -116,6 +116,10 @@ describe("links de realidad aumentada", () => {
     expect(file.headers.get("content-type")).toBe("model/gltf-binary");
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(glb());
 
+    const zipped = await app.request(`${path}/modelo.glb`, { headers: { "accept-encoding": "gzip, br" } });
+    expect(zipped.headers.get("content-encoding")).toBe("gzip");
+    expect(Bun.gunzipSync(new Uint8Array(await zipped.arrayBuffer()))).toEqual(glb());
+
     const admin = await app.request("/admin/herramientas/ar", { headers: AUTH });
     expect(await admin.text()).toContain(path);
 

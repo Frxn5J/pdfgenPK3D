@@ -4,7 +4,7 @@
 const DEFAULT_COLOR = "#b8bcc2";
 const UNIT_MM = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
 // Arriba de esto el celular batalla: se simplifica.
-export const MAX_TRIANGLES = 150_000;
+export const MAX_TRIANGLES = 100_000;
 
 // ── STL ────────────────────────────────────────────────────────────────────
 
