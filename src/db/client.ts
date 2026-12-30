@@ -419,6 +419,13 @@ export function initDb() {
     db.run(`ALTER TABLE filaments ADD COLUMN stock_grams REAL NOT NULL DEFAULT 1000`);
   } catch {}
 
+  // Alta guiada de filamento: foto, temperatura de la torre y medidas de calibración (JSON)
+  for (const column of ["photo_url TEXT", "nozzle_temp INTEGER", "calibration TEXT", "color_hex TEXT", "color_name TEXT", "material TEXT"]) {
+    try {
+      db.run(`ALTER TABLE filaments ADD COLUMN ${column}`);
+    } catch {}
+  }
+
   // Migrate printers: add monthly_cost and prints_per_month
   try {
     db.run(`ALTER TABLE printers ADD COLUMN monthly_cost REAL NOT NULL DEFAULT 0`);
@@ -688,6 +695,28 @@ export function initDb() {
       role TEXT NOT NULL DEFAULT 'visor',
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  // Modelos publicados en realidad aumentada (ver db/ar.ts).
+  db.run(`
+    CREATE TABLE IF NOT EXISTS ar_models (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      glb BLOB NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )
+  `);
+
+  // Diseños guardados de "Imagen a llavero" (ver db/keychain.ts).
+  db.run(`
+    CREATE TABLE IF NOT EXISTS keychain_designs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      thumbnail BLOB NOT NULL,
+      state BLOB NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     )
   `);
 

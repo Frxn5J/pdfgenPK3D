@@ -49,7 +49,9 @@ app.use("*", secureHeaders({
     styleSrc: ["'self'", "'unsafe-inline'", "https://cdn.tailwindcss.com", "https://fonts.googleapis.com"],
     imgSrc: ["'self'", "data:", "blob:", "https:"],
     fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
-    connectSrc: ["'self'"],
+    // Mapa base, satélite y relieve del generador de mapas 3D; blob: es la vista previa de AR.
+    connectSrc: ["'self'", "blob:", "https://tiles.openfreemap.org", "https://server.arcgisonline.com", "https://s3.amazonaws.com"],
+    workerSrc: ["'self'", "blob:"],
     objectSrc: ["'none'"],
     baseUri: ["'self'"],
     frameAncestors: ["'none'"],
@@ -57,7 +59,7 @@ app.use("*", secureHeaders({
   permissionsPolicy: {
     camera: [],
     microphone: [],
-    geolocation: [],
+    geolocation: ["self"],
     payment: [],
   },
 }));
@@ -80,6 +82,10 @@ app.use("/uploads/*", async (c, next) => {
 });
 app.use("/public/*", serveStatic({ root: "./src/" }));
 app.use("/uploads/*", serveStatic({ root: "./data/" }));
+// Librerías del generador de mapas 3D, servidas desde node_modules.
+for (const name of ["three", "manifold-3d", "maplibre-gl", "@google/model-viewer"]) {
+  app.use(`/vendor/${name}/*`, serveStatic({ root: "./node_modules/", rewriteRequestPath: (path) => path.slice("/vendor".length) }));
+}
 // For Tailwind output
 app.use("/styles.css", serveStatic({ path: "./src/public/styles.css" }));
 

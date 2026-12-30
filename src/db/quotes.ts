@@ -88,6 +88,19 @@ export interface Filament {
   color: string;
   price_per_kg: number;
   stock_grams: number;
+  photo_url: string | null;
+  nozzle_temp: number | null;
+  calibration: string | null;
+  color_hex: string | null;
+  color_name: string | null;
+  material: string | null;
+}
+
+export interface FilamentLook {
+  photoUrl: string | null;
+  colorHex: string;
+  colorName: string;
+  material: string;
 }
 
 export interface QuoteFilament {
@@ -230,8 +243,24 @@ export function getFilaments() {
   return db.query<Filament, []>(`SELECT * FROM filaments ORDER BY id ASC`).all();
 }
 
-export function createFilament(color: string, pricePerKg: number, stockGrams: number) {
-  db.run(`INSERT INTO filaments (color, price_per_kg, stock_grams) VALUES (?, ?, ?)`, [color, pricePerKg, stockGrams]);
+export function createFilament(color: string, pricePerKg: number, stockGrams: number): number {
+  return Number(db.run(`INSERT INTO filaments (color, price_per_kg, stock_grams) VALUES (?, ?, ?)`, [color, pricePerKg, stockGrams]).lastInsertRowid);
+}
+
+export function getFilament(id: number): Filament | null {
+  return db.query<Filament, [number]>(`SELECT * FROM filaments WHERE id = ?`).get(id) ?? null;
+}
+
+export function setFilamentLook(id: number, look: FilamentLook) {
+  db.run(`UPDATE filaments SET photo_url = ?, color_hex = ?, color_name = ?, material = ? WHERE id = ?`, [look.photoUrl, look.colorHex, look.colorName, look.material, id]);
+}
+
+export function setFilamentTemperature(id: number, temp: number) {
+  db.run(`UPDATE filaments SET nozzle_temp = ? WHERE id = ?`, [temp, id]);
+}
+
+export function saveFilamentCalibration(id: number, calibration: string) {
+  db.run(`UPDATE filaments SET calibration = ? WHERE id = ?`, [calibration, id]);
 }
 
 export function deleteFilament(id: number) {

@@ -1,4 +1,7 @@
+import { COLOR_FAMILIES, colorFamily, isHexColor } from "../lib/filament-color";
+import { getFilaments } from "../db/quotes";
 import { Hono } from "hono";
+import { registerArClient } from "./ar";
 import { createHash } from "crypto";
 import { join } from "path";
 import * as fs from "fs";
@@ -18,6 +21,9 @@ const publicRoutes = new Hono();
 
 // Cuenta visitas y recibe los eventos anónimos del navegador (ver analytics.ts).
 registerAnalyticsCollector(publicRoutes);
+
+// Links de realidad aumentada que se mandan al cliente (ver ar.ts).
+registerArClient(publicRoutes);
 
 // Panel "Mis pedidos": avance de producción y rastreo del envío para el cliente (ver client-orders.ts).
 registerClientOrders(publicRoutes, (title, content) => Layout(
@@ -1049,6 +1055,7 @@ const renderLandingNav = (config: Record<string, string>) => {
       <a href="#proceso">Proceso</a>
       <a href="#ubicacion">Ubicación</a>
       <a href="#faq">FAQ</a>
+      <a href="/colores">Colores</a>
       <a href="/mis-pedidos">Mis pedidos</a>
     </nav>
     <a class="ln-nav-cta" data-wa="nav" href="${escapeHtml(waHref(config))}" target="_blank" rel="noopener noreferrer">
@@ -1375,6 +1382,7 @@ const renderLandingFooter = (config: Record<string, string>) => {
     <div class="ln-footer-col">
       <p class="ln-footer-col-title">Catálogo</p>
       <a href="/catalogo">Ver catálogo</a>
+      <a href="/colores">Colores disponibles</a>
       <a href="#precios">Precios por volumen</a>
       <a href="#catalogo">Productos destacados</a>
       <a href="/mis-pedidos">Seguir mi pedido</a>
@@ -1884,6 +1892,7 @@ publicRoutes.get("/sitemap.xml", (c) => {
   const urls = [
     { loc: `${origin}/`, priority: "1.0" },
     { loc: `${origin}/catalogo`, priority: "0.8" },
+    { loc: `${origin}/colores`, priority: "0.6" },
     { loc: `${origin}/aviso-privacidad`, priority: "0.3" },
     { loc: `${origin}/terminos`, priority: "0.3" },
   ];
@@ -2024,6 +2033,37 @@ const defaultTerminos = (name: string, provider: string, date: string) => `
     <h2 style="margin:2rem 0 1rem;">6. Modificaciones</h2>
     <p class="theme-copy">${name} se reserva el derecho de modificar estos términos en cualquier momento. Los cambios entrarán en vigor al publicarse en esta página.</p>
     <p class="theme-copy" style="margin-top:2rem;opacity:.65;font-size:.9rem;">Última actualización: ${date}</p>`;
+
+// Menú de colores disponibles: solo filamentos con color registrado y existencia.
+// No expone marca interna, precio ni gramos.
+const renderColorMenu = () => {
+  const config = getConfig();
+  const available = getFilaments().filter((f) => f.stock_grams > 0 && f.color_hex && isHexColor(f.color_hex));
+  const unique = [...new Map(available.map((f) => [`${f.material}|${f.color_name}|${f.color_hex}`, f])).values()];
+  const groups = COLOR_FAMILIES
+    .map((family) => ({ family, items: unique.filter((f) => colorFamily(f.color_hex!) === family) }))
+    .filter((g) => g.items.length);
+  const body = groups.length
+    ? groups.map((g) => `
+      <section>
+        <h2 style="font-size:1.25rem;margin:1.75rem 0 .75rem;">${g.family}</h2>
+        <ul style="list-style:none;margin:0;padding:0;display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));">
+          ${g.items.map((f) => `
+          <li style="border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:12px;overflow:hidden;">
+            <div style="background:${f.color_hex};height:96px;border-bottom:1px solid color-mix(in srgb,currentColor 20%,transparent);"></div>
+            <div style="padding:.6rem .75rem;"><b>${escapeHtml(f.color_name)}</b><br><small>${escapeHtml(f.material)}</small></div>
+          </li>`).join("")}
+        </ul>
+      </section>`).join("")
+    : `<p>Estamos actualizando nuestros colores. Escríbenos por WhatsApp y te decimos cuáles hay.</p>`;
+  const wa = waHref(config, "Hola, quiero preguntar por un color de filamento.");
+  return Layout("Colores disponibles", legalPageShell("Colores disponibles", `
+    <p>Estos son los colores que tenemos para imprimir tu pedido. El tono en pantalla es aproximado.</p>
+    ${body}
+    <p style="margin-top:2rem;"><a href="${escapeHtml(wa)}" target="_blank" rel="noopener noreferrer" style="color:var(--brand-primary);">Preguntar por WhatsApp</a></p>`), config, undefined, undefined, undefined, "", true);
+};
+
+publicRoutes.get("/colores", (c) => c.html(renderColorMenu()));
 
 publicRoutes.get("/aviso-privacidad", (c) => {
   const config = getConfig();

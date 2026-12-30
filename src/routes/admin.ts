@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { setCookie, deleteCookie } from "hono/cookie";
-import { db, getConfig, updateConfig, getProducts, getProduct, getDefaultPriceTiers, getProductPriceTiers, replaceDefaultPriceTiers, replaceProductPriceTiers, getQuotes, getQuote, getQuoteItemsWithProducts, updateQuoteStatus, updateQuoteIva, getPrinters, createPrinter, deletePrinter, getFilaments, createFilament, deleteFilament, updateQuotePaymentProof, getQuoteFilaments, applyQuoteSchedule, getExpenseCategories, createExpenseCategory, deleteExpenseCategory, getExpenses, createExpense, deleteExpense, getPayments, createPayment, deletePayment, getFinancialSummary, createQuote, getCategories, getCategory, createCategory, updateCategory, deleteCategory, getSubcategories, getSubcategoriesByCategory, getSubcategory, createSubcategory, updateSubcategory, deleteSubcategory, addPushSubscription, deletePushSubscription, countPushSubscriptions, getUsers, getUserById, getUserByUsername, createUser, updateUser, deleteUser, updateQuoteItemPrintValues, type PriceTier, type QuoteItemWithProduct, type Quote, type Printer, type Filament, type QuoteFilamentWithDetails, type QuoteItemInput, type Category, type Subcategory, type UserRole, type AppUser } from "../db/schema";
+import { db, getConfig, updateConfig, getProducts, getProduct, getDefaultPriceTiers, getProductPriceTiers, replaceDefaultPriceTiers, replaceProductPriceTiers, getQuotes, getQuote, getQuoteItemsWithProducts, updateQuoteStatus, updateQuoteIva, getPrinters, createPrinter, deletePrinter, getFilaments, deleteFilament, updateQuotePaymentProof, getQuoteFilaments, applyQuoteSchedule, getExpenseCategories, createExpenseCategory, deleteExpenseCategory, getExpenses, createExpense, deleteExpense, getPayments, createPayment, deletePayment, getFinancialSummary, createQuote, getCategories, getCategory, createCategory, updateCategory, deleteCategory, getSubcategories, getSubcategoriesByCategory, getSubcategory, createSubcategory, updateSubcategory, deleteSubcategory, addPushSubscription, deletePushSubscription, countPushSubscriptions, getUsers, getUserById, getUserByUsername, createUser, updateUser, deleteUser, updateQuoteItemPrintValues, type PriceTier, type QuoteItemWithProduct, type Quote, type Printer, type Filament, type QuoteFilamentWithDetails, type QuoteItemInput, type Category, type Subcategory, type UserRole, type AppUser } from "../db/schema";
 import { join } from "path";
 import * as fs from "fs";
 import { pwaHeadTags, pwaRegisterScript, getVapidPublicKey, sendPushToAll } from "../pwa";
@@ -15,6 +15,11 @@ import { type AdaptedDescriptionResult, type CategorySuggestion, type Subcategor
 import { bodyValues, parsePriceTiers, renderPriceTierRows } from "../lib/pricing";
 import { getProductionTabCounts, registerProductionPlanner, renderPlannerContent, renderProductionTabs } from "./production-planner";
 import { registerMetrics } from "./analytics";
+import { registerFilamentSetup } from "./filament-setup";
+import { registerAr } from "./ar";
+import { registerKeychain } from "./keychain";
+import { registerMaps } from "./maps";
+import { registerWands } from "./wands";
 import { registerShipmentAdmin, renderShipmentSection } from "./shipment-admin";
 import { registerCustomersAdmin, renderCustomerPicker, renderQuoteCustomerCard } from "./customers-admin";
 import { assignQuoteToCustomer } from "../db/customers";
@@ -569,6 +574,10 @@ const AdminLayout = (title: string, content: string, session?: SessionData) => {
                         </button>
                         <div class="nav-dropdown-menu">
                             <a href="/admin/herramientas/creador-disenios">Creador de diseños</a>
+                            <a href="/admin/herramientas/llavero">Imagen a llavero</a>
+                            <a href="/admin/herramientas/mapa3d">Mapas 3D</a>
+                            <a href="/admin/herramientas/varitas">Taller de varitas</a>
+                            <a href="/admin/herramientas/ar">Realidad aumentada</a>
                             <a href="/admin/metricas">Métricas del sitio</a>
                         </div>
                     </div>
@@ -4896,25 +4905,9 @@ adminRoutes.get("/production-settings", (c) => {
             <p class="text-xs text-gray-500 mt-0.5">Define el costo de tus bobinas por kilogramo.</p>
           </div>
 
-          <form action="/admin/production-settings/filaments" method="post" class="bg-gray-50 border rounded-lg p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <div>
-              <label class="block text-xs font-bold text-gray-700">Color / Material *</label>
-              <input type="text" name="color" required placeholder="Ej: PLA Negro, PETG Rojo" class="mt-1 block w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white">
-            </div>
-            <div>
-              <label class="block text-xs font-bold text-gray-700">Precio/Kg ($ MXN) *</label>
-              <input type="number" name="price" required min="0" step="0.01" value="380.00" class="mt-1 block w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white">
-            </div>
-            <div>
-              <label class="block text-xs font-bold text-gray-700">Stock Actual (gramos) *</label>
-              <input type="number" name="stock_grams" required min="0" step="0.1" value="1000" class="mt-1 block w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white">
-            </div>
-            <div class="sm:col-span-3 flex justify-end">
-              <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-4 py-2 rounded shadow-sm">
-                + Agregar Filamento
-              </button>
-            </div>
-          </form>
+          <a href="/admin/filaments/new" class="inline-block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm px-4 py-2 rounded shadow-sm">
+            + Dar de alta filamento
+          </a>
           <p class="text-[10px] text-gray-400">El stock se resta automáticamente al guardar la planificación de cada trabajo de impresión.</p>
 
           <div class="overflow-x-auto border rounded-lg">
@@ -4933,7 +4926,18 @@ adminRoutes.get("/production-settings", (c) => {
                   const stockColor = f.stock_grams < 100 ? 'bg-red-500' : f.stock_grams < 300 ? 'bg-yellow-500' : 'bg-green-500';
                   return `
                   <tr>
-                    <td class="px-3 py-2 font-medium">${escapeHtml(f.color)}</td>
+                    <td class="px-3 py-2 font-medium">
+                      <div class="flex items-center gap-2">
+                        ${f.photo_url ? `<img src="${escapeHtml(f.photo_url)}" alt="" class="w-10 h-10 object-cover rounded border">` : ""}
+                        <div>
+                          ${escapeHtml(f.color)}
+                          <a href="/admin/filaments/${f.id}/color" class="flex items-center gap-1 text-xs text-blue-700 underline">
+                            ${f.color_hex ? `<span class="inline-block w-3 h-3 rounded-full border" style="background:${escapeHtml(f.color_hex)}"></span>${escapeHtml(f.color_name)}` : "Agregar color para clientes"}
+                          </a>
+                          <a href="/admin/filaments/${f.id}/calibracion" class="block text-xs font-semibold text-blue-700 underline">${f.calibration ? `Ver calibración · ${f.nozzle_temp} °C` : "Calibrar"}</a>
+                        </div>
+                      </div>
+                    </td>
                     <td class="px-3 py-2 font-mono">${money(f.price_per_kg)}</td>
                     <td class="px-3 py-2">
                       <div class="flex items-center gap-2">
@@ -4975,17 +4979,6 @@ adminRoutes.post("/production-settings/printers", requireRole(["superusuario", "
 adminRoutes.post("/production-settings/printers/:id/delete", requireRole(["superusuario", "admin", "editor"]), (c) => {
   const id = parseInt(c.req.param("id"), 10);
   deletePrinter(id);
-  return c.redirect("/admin/production-settings");
-});
-
-adminRoutes.post("/production-settings/filaments", requireRole(["superusuario", "admin", "editor"]), async (c) => {
-  const body = await c.req.parseBody() as Record<string, unknown>;
-  const color = formString(body.color).trim();
-  const price = parseFloat(formString(body.price)) || 0;
-  const stockGrams = parseFloat(formString(body.stock_grams)) || 1000;
-  if (color) {
-    createFilament(color, price, stockGrams);
-  }
   return c.redirect("/admin/production-settings");
 });
 
@@ -5460,6 +5453,11 @@ adminRoutes.post("/production/:id/finish", requireRole(["superusuario", "admin",
 
 // Planificador de cronogramas por impresora y tanda (ver production-planner.ts).
 registerProductionPlanner(adminRoutes, AdminLayout);
+registerFilamentSetup(adminRoutes, AdminLayout);
+registerKeychain(adminRoutes, AdminLayout);
+registerAr(adminRoutes, AdminLayout);
+registerMaps(adminRoutes, AdminLayout);
+registerWands(adminRoutes, AdminLayout);
 
 // Métricas de visitas, catálogo y clics a WhatsApp (ver analytics.ts).
 registerMetrics(adminRoutes, AdminLayout);
