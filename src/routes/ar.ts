@@ -104,23 +104,48 @@ function clientPage(name: string, id: string) {
   .ar, footer a { display: inline-block; border: 0; border-radius: 999px; padding: 14px 26px; font: inherit; font-weight: 700; text-decoration: none; }
   .ar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); white-space: nowrap; background: #111827; color: #fff; }
   footer a { margin-top: 10px; background: #15803d; color: #fff; }
+  [hidden] { display: none !important; }
+  #xr-start { align-self: center; border: 0; border-radius: 999px; padding: 14px 26px; font: inherit; font-weight: 700; background: #111827; color: #fff; }
+  #xr { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 16px; touch-action: none; user-select: none; }
+  #xr p { margin: 0; padding: 12px 14px; border-radius: 12px; background: rgba(17,24,39,.85); color: #fff; font-size: 15px; text-align: center; }
+  #xr div { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
+  #xr button { border: 0; border-radius: 999px; padding: 14px 22px; font: inherit; font-weight: 700; background: #fff; color: #111827; }
+  #xr #xr-place { background: #15803d; color: #fff; }
+  #xr button:disabled { opacity: .45; }
 </style>
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
 </head>
 <body>
 <header><h1>${escapeHtml(name)}</h1><p id="hint">Gíralo con el dedo para verlo por todos lados.</p></header>
 <model-viewer src="/ar/${escapeHtml(id)}/modelo.glb" alt="${escapeHtml(name)}" camera-controls auto-rotate shadow-intensity="1"
-  ar ar-modes="webxr scene-viewer quick-look" ar-scale="fixed" ar-placement="floor">
+  ar ar-modes="scene-viewer quick-look" ar-scale="fixed" ar-placement="floor">
   <button type="button" slot="ar-button" class="ar">Ver en mi mesa</button>
 </model-viewer>
+<button type="button" id="xr-start" hidden>Ver en mi mesa</button>
+<div id="xr" hidden>
+  <p id="xr-text" role="status">Abriendo la cámara…</p>
+  <div>
+    <button type="button" id="xr-again" hidden>Volver a colocar</button>
+    <button type="button" id="xr-place" disabled>Colocar aquí</button>
+    <button type="button" id="xr-exit">Salir</button>
+  </div>
+</div>
 <footer>
   <p>Los colores pueden variar un poco respecto al filamento real.</p>
   <a href="${escapeHtml(reply)}">Responder por WhatsApp</a>
 </footer>
 ${VIEWER}
 <script type="module">
+  import { setupAR } from "/public/ar/place.js";
   const viewer = document.querySelector("model-viewer");
+  // Android con WebXR: cámara propia, que busca la superficie antes de colocar la pieza.
+  setupAR(viewer.getAttribute("src"), (message) => (document.getElementById("hint").textContent = message)).then((ready) => {
+    if (!ready) return;
+    viewer.removeAttribute("ar");
+    document.getElementById("xr-start").hidden = false;
+  }, () => {});
   viewer.addEventListener("load", () => {
-    if (!viewer.canActivateAR) document.getElementById("hint").textContent =
+    if (!viewer.canActivateAR && document.getElementById("xr-start").hidden) document.getElementById("hint").textContent =
       "Para verlo sobre tu mesa abre este link en Safari (iPhone) o Chrome (Android) desde tu celular.";
   });
   viewer.addEventListener("error", () => {

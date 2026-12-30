@@ -5,6 +5,8 @@ import { initDb } from "../src/db/schema";
 // @ts-ignore módulos de navegador sin tipos
 import { bounds, read3MF, readSTL, rotate, simplify, toGLB } from "../src/public/ar/model.js";
 // @ts-ignore
+import { createSurface } from "../src/public/ar/surface.js";
+// @ts-ignore
 import { toSTL, to3MF as keychain3MF } from "../src/public/keychain/core.js";
 // @ts-ignore
 import { to3MF as bambu3MF } from "../src/public/maps/export.js";
@@ -90,6 +92,37 @@ describe("modelo para realidad aumentada", () => {
     const whole = simplify([{ pos: strip(0, 60) }], 1000);
     const split = simplify([{ pos: strip(0, 30) }, { pos: strip(30, 60) }], 1000);
     expect(split.flatMap((p: any) => [...p.pos])).toEqual([...whole[0].pos]);
+  });
+});
+
+describe("detección de la superficie", () => {
+  // La cámara va y viene de lado mientras mira un punto de la mesa.
+  const scan = (surface: any, frames: number, point: (i: number) => number[] | null, up = 1) => {
+    let found;
+    for (let i = 0; i < frames; i++) found = surface.update([Math.sin(i / 5) * 0.1, 0.4, 0], point(i), up);
+    return found;
+  };
+  const table = () => [0, 0, -0.3];
+
+  test("sólo deja colocar con el teléfono ya movido y el punto quieto", () => {
+    const surface = createSurface();
+    expect(surface.update([0, 0.4, 0], table(), 1).state).toBe("moving");
+    const found = scan(surface, 80, table);
+    expect(found.state).toBe("ready");
+    expect(found.distance).toBeGreaterThan(0.4);
+  });
+
+  test("no acepta puntos que brincan, paredes ni la nada", () => {
+    expect(scan(createSurface(), 80, (i) => [0, i % 2 ? 0 : -0.7, -0.3]).state).toBe("settling");
+    expect(scan(createSurface(), 80, table, 0.1).state).toBe("searching");
+    expect(scan(createSurface(), 80, () => null).state).toBe("searching");
+  });
+
+  test("sin mover el teléfono no basta con que el punto esté quieto", () => {
+    const surface = createSurface();
+    let found;
+    for (let i = 0; i < 80; i++) found = surface.update([0, 0.4, 0], table(), 1);
+    expect(found!.state).toBe("moving");
   });
 });
 
